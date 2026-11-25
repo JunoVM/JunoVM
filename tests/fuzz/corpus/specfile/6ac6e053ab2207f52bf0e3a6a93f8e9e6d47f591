@@ -1,0 +1,3 @@
+argv  =tblea-mt
+policy-data =  \nallow-device =/ap=//ap=/= = wr/p/te-device = /appps\nallow-device  =//=appps\nallow-device = /appps\nallow-device  =//=x xx-appps\nallow-device  =//=x ;xx xx-appps\nallow-device  =//=x xx-amax-memexÏÏPECVARÏZZÏroot = /t-s\nallow-device = /a)pps\nallow-device  =/
+policy-data = writable-root = /le-p\apnaap=/p//

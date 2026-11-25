@@ -170,6 +170,8 @@ static int write_all(int fd, const char *buf, size_t len)
 	for (size_t done = 0; done < len; ) {
 		ssize_t sent = write(fd, buf + done, len - done);
 
+		if (sent < 0 && errno == EINTR)
+			continue;
 		if (sent <= 0)
 			return -1;
 		done += sent;
@@ -221,6 +223,17 @@ static int dropped(const juno_spec *spec, const char *route, const char *line, s
 	return 0;
 }
 
+static int hexval(unsigned char c)
+{
+	if (c >= '0' && c <= '9')
+		return c - '0';
+	if (c >= 'a' && c <= 'f')
+		return c - 'a' + 10;
+	if (c >= 'A' && c <= 'F')
+		return c - 'A' + 10;
+	return -1;
+}
+
 static int bad_path(const char *path, size_t len)
 {
 	for (size_t i = 0; i < len; i++) {
@@ -233,7 +246,35 @@ static int bad_path(const char *path, size_t len)
 		if (c == '.' && (i == 0 || path[i - 1] == '/') && path[i + 1] == '.' &&
 		    (i + 2 >= len || path[i + 2] == '/' || path[i + 2] == '?'))
 			return 1;
-		if (c == '%' && i + 2 < len && path[i + 1] == '2' && (path[i + 2] == 'e' || path[i + 2] == 'E'))
+		/* an escape must not decode to a separator or control byte: no %2f, %5c, %0d, %2e ... */
+		if (c == '%' && i + 2 < len) {
+			int hi = hexval(path[i + 1]), lo = hexval(path[i + 2]);
+
+			if (hi >= 0 && lo >= 0) {
+				int v = hi * 16 + lo;
+
+				if (v == '.' || v == '/' || v == '\\' || v < 0x20 || v == 0x7f)
+					return 1;
+			}
+		}
+	}
+	return 0;
+}
+
+/* A request head is lines of CRLF: a bare CR or LF inside one would split the
+ * rewritten request upstream (smuggling), so refuse the whole request. */
+static int bad_ctl(const char *s, size_t n)
+{
+	for (size_t i = 0; i < n; i++) {
+		unsigned char c = (unsigned char)s[i];
+
+		if (c == '\r') {
+			if (i + 1 >= n || s[i + 1] != '\n')
+				return 1;
+		} else if (c == '\n') {
+			if (i == 0 || s[i - 1] != '\r')
+				return 1;
+		} else if ((c < 0x20 && c != '\t') || c == 0x7f)
 			return 1;
 	}
 	return 0;
@@ -335,6 +376,11 @@ int ns_route_request(const juno_spec *spec, int client, const char *head, size_t
 		ns_proxy_log("proxy: route request refused (%s)\n", !spec->nroutes ? "no routes" : "malformed request line");
 		return 1;
 	}
+	if (bad_ctl(head, request_len)) {
+		ns_proxy_reply(client, "400 Bad Request");
+		ns_proxy_log("proxy: route request refused (control character in the request head)\n");
+		return 1;
+	}
 	for (const char *p = head; p < sp1; p++) {
 		if (!((*p >= 'A' && *p <= 'Z') || *p == '-')) {
 			ns_proxy_reply(client, "400 Bad Request");
@@ -372,7 +418,10 @@ int ns_route_request(const juno_spec *spec, int client, const char *head, size_t
 	}
 	up = build_head(spec, &r, head, request_len, head, sp1 - head, name_end, path_len, &up_len);
 	if (up) {
-		char *grown = realloc(up, up_len + SECRET_VALUE_MAX * (size_t)(spec->nrhdr + 1) + 4096 + (head_len - request_len));
+		/* room for every injected header plus the client's bytes after the head */
+		size_t need = up_len + (size_t)spec->nrhdr * (ROUTE_HDR_MAX + SECRET_VALUE_MAX + 4) + 4 +
+			(head_len - request_len);
+		char *grown = realloc(up, need);
 
 		if (!grown) {
 			free(up);

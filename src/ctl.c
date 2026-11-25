@@ -295,6 +295,54 @@ int juno_err_from_code(const char *code)
 
 /* --- protocol v1 client: u32 length + JSON frames, fds optional alongside a frame --- */
 
+/* A frame body of "length" bytes: range-checked and allocated (the caller NUL-terminates). */
+static char *ctl_frame_alloc(uint32_t length, int *rc)
+{
+	char *text;
+
+	if (length < 2 || length > MAX_CTL_MESSAGE) {
+		*rc = -EPROTO;
+		return NULL;
+	}
+	if (!(text = malloc(length + 1))) {
+		*rc = -ENOMEM;
+		return NULL;
+	}
+	*rc = 0;
+	return text;
+}
+
+/* A whole frame (u32 length + body) from a buffer: the body, malloc'd and NUL-terminated. */
+int ctl_parse_frame(const char *buf, size_t len, char **body, size_t *body_len)
+{
+	uint32_t length;
+	char *text;
+	int rc;
+
+	if (len < 4)
+		return -EPROTO;
+	memcpy(&length, buf, 4);
+	if (len - 4 != (size_t)length)
+		return -EPROTO;
+	text = ctl_frame_alloc(length, &rc);
+	if (!text)
+		return rc;
+	memcpy(text, buf + 4, length);
+	text[length] = 0;
+	*body = text;
+	if (body_len)
+		*body_len = length;
+	return 0;
+}
+
+/* One reply body as a parsed object under the protocol's limits. */
+int ctl_decode_json(const char *text, size_t len, struct json **reply, char *errtext, size_t errlen)
+{
+	static const struct json_limits limits = { .depth = 6, .size = MAX_CTL_MESSAGE, .nodes = 4096 };
+
+	return json_parse(text, len, &limits, reply, errtext, errlen);
+}
+
 /* One frame; a passed fd rides on its first bytes. Returns the NUL-terminated body. */
 int ctl_read_frame(int fd, char **body, size_t *body_len, int *resp_fd)
 {
@@ -306,6 +354,7 @@ int ctl_read_frame(int fd, char **body, size_t *body_len, int *resp_fd)
 	};
 	ssize_t got;
 	char *text;
+	int rc;
 
 	do {
 		got = recvmsg(fd, &msg, MSG_CMSG_CLOEXEC);
@@ -321,10 +370,9 @@ int ctl_read_frame(int fd, char **body, size_t *body_len, int *resp_fd)
 	}
 	if ((size_t)got < 4 && transfer(fd, (char *)&length + got, 4 - got, 0))
 		return -EPIPE;
-	if (length < 2 || length > MAX_CTL_MESSAGE)
-		return -EPROTO;
-	if (!(text = malloc(length + 1)))
-		return -ENOMEM;
+	text = ctl_frame_alloc(length, &rc);
+	if (!text)
+		return rc;
 	if (transfer(fd, text, length, 0)) {
 		free(text);
 		return -EPIPE;
@@ -392,14 +440,13 @@ int ctl_reply_status(const struct json *reply)
 /* Read one reply frame into a parsed object. */
 int ctl_read_json(int fd, struct json **reply, int *resp_fd)
 {
-	static const struct json_limits limits = { .depth = 6, .size = MAX_CTL_MESSAGE, .nodes = 4096 };
 	char *text, errtext[96];
 	size_t len;
 	int rc = ctl_read_frame(fd, &text, &len, resp_fd);
 
 	if (rc < 0)
 		return rc;
-	rc = json_parse(text, len, &limits, reply, errtext, sizeof errtext);
+	rc = ctl_decode_json(text, len, reply, errtext, sizeof errtext);
 	free(text);
 	if (rc < 0) {
 		juno_seterr("bad reply from supervisor: %s", errtext);

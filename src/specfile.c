@@ -1,6 +1,7 @@
 /* Copyright 2026, Dario Casalinuovo.
  * SPDX-License-Identifier: LGPL-2.1-or-later */
 #include "internal.h"
+#include "ns/ns.h"
 #include <ctype.h>
 #include <errno.h>
 #include <stdlib.h>
@@ -226,6 +227,18 @@ static int opt_preset_applied(juno_spec *spec, const char *value)
 	return 0;
 }
 
+/* sh --compat: share the host pid namespace; a dry run drops it (qemu: guest pids) */
+static int opt_compat_pids(juno_spec *spec, const char *value)
+{
+	if (!strcmp(value, "yes"))
+		spec->compat_pids = true;
+	else if (!strcmp(value, "no"))
+		spec->compat_pids = false;
+	else
+		return -EINVAL;
+	return 0;
+}
+
 static int opt_net(juno_spec *spec, const char *value)
 {
 	if (!strcmp(value, "none"))
@@ -315,6 +328,32 @@ static int opt_seccomp(juno_spec *spec, const char *value)
 		return juno_spec_set_seccomp(spec, JUNO_SECCOMP_STRICT);
 	if (!strcmp(value, "off"))
 		return juno_spec_set_seccomp(spec, JUNO_SECCOMP_OFF);
+	if (!strcmp(value, "allowlist"))
+		return juno_spec_set_seccomp(spec, JUNO_SECCOMP_ALLOWLIST);
+	if (!strcmp(value, "learn"))
+		return juno_spec_set_seccomp(spec, JUNO_SECCOMP_LEARN);
+	if (!strncmp(value, "file:", 5)) {
+		char why[300] = "";
+		long *nrs = NULL, *nrs32 = NULL;
+		int nn = 0, nn32 = 0;
+		int rc = ns_seccomp_parse(value + 5, &nrs, &nn, &nrs32, &nn32, why, sizeof why);
+
+		if (rc) {
+			juno_seterr("%s", why[0] ? why : "bad seccomp file");
+			return rc;
+		}
+		free(spec->seccomp_nrs);
+		free(spec->seccomp_nrs32);
+		free(spec->seccomp_path);
+		spec->seccomp_nrs = nrs;
+		spec->seccomp_nn = nn;
+		spec->seccomp_nrs32 = nrs32;
+		spec->seccomp_nn32 = nn32;
+		spec->seccomp_path = strdup(value + 5);
+		if (!spec->seccomp_path)
+			return -ENOMEM;
+		return juno_spec_set_seccomp(spec, JUNO_SECCOMP_FILE);
+	}
 	return -EINVAL;
 }
 
@@ -566,7 +605,8 @@ static const struct spec_option {
 	{ "max-restarts", opt_max_restarts }, { "argv", opt_argv }, { "mask", opt_mask },
 	{ "mask-opt", opt_mask_opt }, { "policy", opt_policy }, { "policy-data", opt_policy_data },
 	{ "policy-root", opt_policy_root },
-	{ "preset-applied", opt_preset_applied }, { "snapshot-include", opt_snapshot_include },
+	{ "preset-applied", opt_preset_applied }, { "compat-pids", opt_compat_pids },
+	{ "snapshot-include", opt_snapshot_include },
 	{ "delegate", opt_delegate }, { "delegate-max-cells", opt_deleg_cells },
 	{ "delegate-max-mem", opt_deleg_mem }, { "delegate-max-pids", opt_deleg_pids }, { "delegate-max-disk", opt_deleg_disk }, { "parent", opt_parent },
 };
@@ -597,6 +637,8 @@ int juno_spec_set_option(juno_spec *spec, const char *key, const char *value)
 		rc = handler(spec, value);
 	}
 
+	/* a handler that reported a specific error (a file: line) keeps it */
+	juno_seterr("%s", "");
 	if (rc)
 		juno_seterr("bad value for '%s': '%s'", key, value);
 	return rc;
@@ -634,6 +676,44 @@ static void unescape(char *value)
 	*out = 0;
 }
 
+/* One line, capped at max bytes: unlike getline, an endless source (/dev/zero) cannot grow the
+ * buffer forever. Length with its newline, -1 at EOF, -E2BIG or -ENOMEM when it cannot be kept. */
+static ssize_t kv_line(char **line, size_t *cap, FILE *fp, size_t max)
+{
+	size_t len = 0;
+
+	for (;;) {
+		int c = fgetc(fp);
+
+		if (c == EOF) {
+			if (len)
+				break;
+			return -1;
+		}
+		if (len + 1 >= *cap) {
+			size_t grown = *cap ? *cap * 2 : 256;
+			void *p;
+
+			if (grown > max + 2)
+				grown = max + 2;
+			if (grown <= *cap)
+				return -E2BIG;
+			p = realloc(*line, grown);
+			if (!p)
+				return -ENOMEM;
+			*line = p;
+			*cap = grown;
+		}
+		(*line)[len++] = c;
+		if (len > max)
+			return -E2BIG;
+		if (c == '\n')
+			break;
+	}
+	(*line)[len] = 0;
+	return (ssize_t)len;
+}
+
 /* Reads "key = value" lines; each pair goes to fn, a nonzero return stops with FILE:LINE: message. */
 int juno_kv_read(FILE *fp, const char *label, int (*fn)(void *ud, const char *key, const char *value), void *ud)
 {
@@ -642,14 +722,15 @@ int juno_kv_read(FILE *fp, const char *label, int (*fn)(void *ud, const char *ke
 	ssize_t got;
 	int line_no = 0, rc = 0;
 
-	while ((got = getline(&line, &cap, fp)) >= 0) {
+	while ((got = kv_line(&line, &cap, fp, MAX_LINE)) != -1) {
 		char *key, *equals, *key_end, *value, *end;
 		char option_error[480];
 
 		line_no++;
-		if ((size_t)got > MAX_LINE) {
-			juno_seterr("%s:%d: line longer than %u bytes", label, line_no, MAX_LINE);
-			rc = -E2BIG;
+		if (got < 0) {	/* the line was too long to keep or to allocate */
+			if (got == -E2BIG)
+				juno_seterr("%s:%d: line longer than %u bytes", label, line_no, MAX_LINE);
+			rc = got;
 			break;
 		}
 
@@ -690,6 +771,11 @@ int juno_kv_read(FILE *fp, const char *label, int (*fn)(void *ud, const char *ke
 			break;
 		}
 	}
+	/* a failed read is not an empty file: a directory or an I/O error must not pass as no keys */
+	if (!rc && ferror(fp)) {
+		juno_seterr("%s: read error", label);
+		rc = -EIO;
+	}
 	free(line);
 	return rc;
 }
@@ -725,6 +811,19 @@ int juno_spec_load(const char *path, juno_spec **out)
 		return -errno;
 	}
 	rc = juno_spec_read(fp, path, out);
+	fclose(fp);
+	return rc;
+}
+
+/* A spec image from memory: the same reader as juno_spec_load, without the file. */
+int juno_spec_parse_text(const char *text, size_t len, const char *label, juno_spec **out)
+{
+	FILE *fp = fmemopen((void *)text, len, "r");
+	int rc;
+
+	if (!fp)
+		return len ? -ENOMEM : -EINVAL;
+	rc = juno_spec_read(fp, label, out);
 	fclose(fp);
 	return rc;
 }
@@ -876,7 +975,7 @@ static void write_argv(const juno_spec *spec, FILE *fp)
 
 int juno_spec_write(const juno_spec *spec, FILE *fp)
 {
-	static const char *const seccomp_names[] = { "default", "strict", "off" };
+static const char *const seccomp_names[] = { "default", "strict", "off", "allowlist", "learn", "file" };
 	char key[64];
 
 	if (strcmp(spec->backend, "ns"))
@@ -900,7 +999,10 @@ int juno_spec_write(const juno_spec *spec, FILE *fp)
 		juno_put_key_value(fp, "cwd", spec->cwd);
 	write_limits(spec, fp);
 
-	fprintf(fp, "seccomp = %s\n", seccomp_names[spec->seccomp]);
+	if (spec->seccomp == JUNO_SECCOMP_FILE && spec->seccomp_path)
+		fprintf(fp, "seccomp = file:%s\n", spec->seccomp_path);
+	else
+		fprintf(fp, "seccomp = %s\n", seccomp_names[spec->seccomp]);
 	for (int cap = 0; cap < NUM_CAPS; cap++) {
 		if (spec->keepcaps >> cap & 1)
 			fprintf(fp, "keep-cap = %d\n", cap);
@@ -918,6 +1020,8 @@ int juno_spec_write(const juno_spec *spec, FILE *fp)
 		fprintf(fp, "init-dumpable = yes\n");
 	fprintf(fp, "nesting = %s\n", spec->nesting ? "allow" : "deny");
 	fprintf(fp, "compat32 = %s\n", spec->compat32 ? "yes" : "no");
+	if (spec->compat_pids)
+		fputs("compat-pids = yes\n", fp);
 	for (int i = 0; i < spec->n_deny; i++)
 		juno_put_key_value(fp, "egress-deny", spec->egress_deny[i]);
 	for (int i = 0; i < spec->n_allow; i++)

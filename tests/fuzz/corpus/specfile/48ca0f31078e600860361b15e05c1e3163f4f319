@@ -1,0 +1,7 @@
+workspace  = 
+publish= 12780:80
+keep-cap= sys_admin
+apparmor ==
+publish= 12780:80
+keep-cap= sys_admin
+appis

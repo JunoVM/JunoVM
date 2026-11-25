@@ -1,0 +1,3 @@
+backend= qemu
+qemu.machine =i
+qemu.machine = ÿÿc

@@ -1,0 +1,10 @@
+workspace  = 
+publish= 12780:80
+keep-cap= sys_admin
+apparmor = fo
+publish= 12:80
+keep-cap= sys_admin
+apparmor = fooi= 
+publish= 120:80
+keep-cap= sys_admin
+appids =

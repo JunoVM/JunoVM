@@ -1,0 +1,15 @@
+# Copyright 2026, Dario Casalinuovo. All rights reserved.
+# subuid/subgid tokens for libFuzzer
+":"
+"\x0A"
+"root"
+"fuzz"
+"1000"
+"0"
+"100000"
+"65536"
+"18446744073709551615"
+"-1"
+"abc"
+"\x09"
+"#"

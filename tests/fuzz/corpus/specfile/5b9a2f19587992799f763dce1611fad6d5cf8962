@@ -1,0 +1,3 @@
+net = nat
+egress-allow = 10.160.8.16
+egress-route =ap=https://................cre

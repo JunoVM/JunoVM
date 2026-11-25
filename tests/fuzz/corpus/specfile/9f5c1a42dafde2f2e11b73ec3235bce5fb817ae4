@@ -1,0 +1,3 @@
+
+qemu.cpus =3
+qemu.image= /

@@ -777,7 +777,7 @@ int juno_snapshot(const char *name, const char *tag, uint64_t *size_out)
 			goto out;
 		}
 	}
-	stagefd = open(stage, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	stagefd = open(stage, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
 	if (stagefd < 0) {
 		rc = -errno;
 		goto out;

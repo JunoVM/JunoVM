@@ -1,0 +1,8 @@
+#t none
+nesting = allow
+seccomp = strict
+init = none
+nesting =allow
+seccomp = strict
+nesting = allow
+o 

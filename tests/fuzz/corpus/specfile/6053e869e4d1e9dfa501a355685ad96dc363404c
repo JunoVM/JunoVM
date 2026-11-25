@@ -1,0 +1,2 @@
+net =nat
+egress-route = app=https://e-y-allore

@@ -3,6 +3,7 @@
 #include "ns.h"
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <sched.h>
 #include <signal.h>
 #include <stdio.h>
@@ -95,6 +96,15 @@ static void enter(juno_cell *cell, struct ns_ctx *ctx, int root_fd, int pty_sock
 	}
 
 	/* children of this process now live in the cell's pid namespace */
+	int learn_pair[2] = { -1, -1 };
+
+	/* a learn payload installs its own filter; this helper serves its notifications
+	 * until the payload exits (its learned names are not merged into the cell's list) */
+	if (spec->seccomp == JUNO_SECCOMP_LEARN &&
+	    socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, learn_pair) < 0)
+		ns_die(ctx, "learn socketpair");
+	ctx->learnfd = learn_pair[1];
+
 	payload = ns_rawfork();
 	if (payload < 0)
 		ns_die(ctx, "fork");
@@ -110,13 +120,38 @@ static void enter(juno_cell *cell, struct ns_ctx *ctx, int root_fd, int pty_sock
 		ns_exec_payload(ctx);
 	}
 
+	if (ctx->learnfd >= 0) {
+		close(ctx->learnfd);
+		ctx->learnfd = -1;
+	}
 	close(ctx->errfd);
 	if (ctx->slave >= 0)
 		close(ctx->slave);
 	if (ctx->master >= 0)
 		close(ctx->master);
-	while (waitpid(payload, &status, 0) < 0 && errno == EINTR)
-		;
+	if (learn_pair[0] >= 0) {
+		int listener = ns_recv_fd(learn_pair[0]);
+
+		close(learn_pair[0]);
+		if (listener < 0) {	/* the payload died before installing the filter */
+			while (waitpid(payload, &status, 0) < 0 && errno == EINTR)
+				;
+		} else {
+			for (;;) {
+				pid_t got = waitpid(payload, &status, WNOHANG);
+				struct pollfd waiting = { listener, POLLIN, 0 };
+
+				if (got == payload || (got < 0 && errno == ECHILD))
+					break;
+				if (poll(&waiting, 1, 100) > 0)
+					ns_seccomp_answer(listener);
+			}
+			close(listener);
+		}
+	} else {
+		while (waitpid(payload, &status, 0) < 0 && errno == EINTR)
+			;
+	}
 	_exit(WIFSIGNALED(status) ? 128 + WTERMSIG(status) : WEXITSTATUS(status));
 }
 
@@ -190,7 +225,7 @@ static int exec_common(juno_cell *cell, char *const argv[], int tty, int *master
 	int pty_pair[2] = { -1, -1 };
 	int user_fd = -1, net_fd = -1, root_fd = -1;
 	struct ns_ctx ctx = { .spec = &exec_spec, .ipfd = -1, .userfd = -1, .netfd = -1,
-			      .tmofd = -1, .ttyfd = -1 };
+			      .tmofd = -1, .ttyfd = -1, .learnfd = -1 };
 	struct ns_err report;
 	char root_path[64];
 	pid_t helper;

@@ -1,0 +1,4 @@
+egress-allow=co:4
+egress-allow=%:14
+egress-allow= p:4
+egress-allow=%:2

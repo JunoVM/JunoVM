@@ -27,7 +27,7 @@ A spec is a text file of `key = value` lines. Blank lines and lines starting wit
 | `cwd` | absolute path | `/` | no |
 | `mem`, `pids`, `nofile`, `cpu-weight` | unsigned integer (decimal, `0x`, or octal with leading 0) | unset | no |
 | `timeout` | seconds, finite, 0 to 3e8 | unset | no |
-| `seccomp` | `default`, `strict`, `off` | `default` | no |
+| `seccomp` | `default`, `strict`, `off`, `allowlist`, `learn`, `file:PATH` | `default` | no |
 | `apparmor` | profile name (1 to 255 characters, no whitespace) | none (the payload stays as it is) | no |
 | `apparmor-opt` | same value, skipped when AppArmor or the profile is absent | none | no |
 | `keep-cap` | capability name (`sys_admin`) or number 0-63 | none | yes |
@@ -37,6 +37,7 @@ A spec is a text file of `key = value` lines. Blank lines and lines starting wit
 | `nesting` | `allow`, `deny` | `deny` | no |
 | `init-dumpable` | `yes`, `no` (`no` keeps the tiny init non-dumpable: the payload cannot ptrace it or read its `/proc` files; the `agent` preset sets `no`) | `yes` | no |
 | `compat32` | `yes`, `no` (x86_64 only) | `no` | no |
+| `compat-pids` | `yes`, `no` (`yes` shares the host pid namespace) | `no` | no |
 | `idmap` | `full`, `single` | `single` | no |
 | `user` | `UID[:GID]` (0-65535) | unset (root) | no |
 | `restart` | `no`, `on-failure`, `always` | `no` | no |
@@ -94,7 +95,7 @@ Which keys each backend accepts. `refused` stops a start with an error naming th
 | `nofile` | yes | refused | ns-only |
 | `cpu-weight` | yes | refused | ns-only (use `qemu.cpus`) |
 | `timeout` | yes | yes | enforced by the host |
-| `seccomp` | yes | caveat | `default` and `off` are accepted and ignored (the VM is the boundary); `strict` is refused |
+| `seccomp` | yes | caveat | `default` and `off` are accepted and ignored (the VM is the boundary); `strict`, `allowlist`, `learn` and `file:PATH` are refused |
 | `apparmor` | yes | refused | a profile cannot confine a guest |
 | `apparmor-opt` | yes | caveat | accepted and ignored |
 | `keep-cap` | yes | refused | ns-only |
@@ -106,6 +107,7 @@ Which keys each backend accepts. `refused` stops a start with an error naming th
 | `nesting` | yes | refused | ns-only |
 | `init-dumpable` | yes | refused | ns-only |
 | `compat32` | yes | refused | ns-only |
+| `compat-pids` | yes | refused | ns-only (pids come from the guest kernel) |
 | `idmap` | yes | caveat | `single` is accepted; `full` is refused |
 | `user` | yes | refused | the guest init runs as root |
 | `restart` | yes | yes | handled by the supervisor, same on both backends |
@@ -193,3 +195,13 @@ specdemo
 
 ## Default seccomp deny list
 kexec_load/kexec_file_load, init_module/finit_module/delete_module, bpf, perf_event_open, add_key/request_key/keyctl, userfaultfd, open_by_handle_at, name_to_handle_at, swapon/swapoff, reboot, settimeofday, clock_settime, clock_adjtime, adjtimex, iopl, ioperm, acct, quotactl, lookup_dcookie, io_uring_setup/enter/register, kcmp, pidfd_getfd, process_madvise, move_pages, mbind, migrate_pages, set_mempolicy, vhangup, syslog, nfsservctl, uselib, ustat, sysfs, _sysctl, fanotify_init; `personality` except 0 and 0xffffffff; `clone`/`unshare` with CLONE_NEWUSER and `clone3` (answered ENOSYS so libc falls back) unless `nesting` is on. `strict` adds the mount family, ptrace, process_vm_*, setns, sethostname, chroot, pivot_root, `unshare`, and `clone` with any CLONE_NEW* flag. With `compat32` the same lists apply to i386 syscall numbers (including i386 `clone3`).
+
+## Seccomp allowlist
+`seccomp = allowlist` is opt-in (no preset sets it) and inverts the model: only syscalls on an explicit list run, everything else is answered `ENOSYS`. The list is modelled on Docker's default profile categories (file, process, memory, signal, time, socket, poll/epoll, futex; `io_uring` and the deny list above stay out). The default profile's argument checks sit on top of it unchanged: `personality` only 0 and 0xffffffff, `clone`/`unshare` with `CLONE_NEWUSER` refused, `clone3` answered `ENOSYS` unless `nesting`. With `compat32` the i386 path keeps the same checks against i386 numbers and carries its own list; a foreign architecture is still killed. `qemu` refuses the profile like `strict`.
+
+## Learning a profile
+`seccomp = learn` starts from the allowlist profile and changes only the last step: a syscall the allowlist would answer `ENOSYS` is not refused but handed to a listener outside the cell with `SECCOMP_RET_USER_NOTIF`, which lets it run and records it. Everything the default profile denies (the deny list and the argument checks above: `personality`, `clone`/`unshare` namespace flags, `clone3`, ioctl masks, x32 and foreign architectures) still denies exactly as under `allowlist`, so learning never widens the ceiling.
+
+The filter is installed with `SECCOMP_FILTER_FLAG_NEW_LISTENER` (kernel 5.0+); the listener fd is passed to the process supervising the cell, which answers every notification with `SECCOMP_USER_NOTIF_FLAG_CONTINUE` (kernel 5.5+). When the cell ends, what it learned is written to `<data dir>/seccomp-learned`: one syscall per line, sorted, `i386:` prefixed for the compat architecture, a bare number when no name is known. A cell started without a name has no data dir and prints the list to stderr instead. A payload exec'd inside a learn cell gets its own listener served by the exec helper; those syscalls run but are not added to the cell's list.
+
+`seccomp = file:PATH` turns a learned file back into a profile: the allowlist profile plus the names in PATH, in the same format (`#` comments and blank lines are ignored), with the same argument checks on top. A name on the default deny list, an unknown name or an unreadable file is refused at spec load with EINVAL and the offending line in the error. The workflow is `seccomp = learn`, run what the payload needs, then `seccomp = file:<data dir>/seccomp-learned`. `qemu` refuses both profiles like `allowlist`.

@@ -1,0 +1,5 @@
+net = nat
+egress-allow = 0.0.0.0/8
+egress-deny = 193.168.0.8
+egress-deny = 193.168.0.16
+egroxy

@@ -1,0 +1,5 @@
+net = nat
+egress-allow = 10.0.0.0/8
+egress-deny = 192.160.8.0/16
+egress-proxy-allow = plem:323
+Œlowz 

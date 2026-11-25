@@ -1,0 +1,21 @@
+workspace  = 0
+keep-cap= sys_admin
+apparmor = fo
+keep-cap= sys_admin
+apparmor = fooi= 
+publish= 06390:80
+keep-cap= sys_admin
+workspace  = 
+publish= 25560:80
+keep-cap= sys_admin
+apparmor = fo
+publish= 33950:80
+keep-cap= sys_admin
+apparmor = foo80
+keep-cap= sys_admin
+apparmor = fo
+publish= 33950:80
+keep-cap= sys_admin
+apparmor =0
+keep-cap= sys_admin
+caps =

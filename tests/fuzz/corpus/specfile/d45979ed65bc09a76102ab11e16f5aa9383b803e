@@ -1,0 +1,5 @@
+bind = /a:/b
+bind-cow =  /tma:/b
+bind-cow= /c:/d*tmp¿¿¿¿¿¿¿¿ºb
+bind-cow = /c:/¿¿¿b
+bind-cow = c:/d*/e =/ 

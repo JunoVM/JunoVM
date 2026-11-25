@@ -1,0 +1,4 @@
+bind = /a:/
+mask = /pcore
+mask-opt = /x/
+mask-opt = /ayee

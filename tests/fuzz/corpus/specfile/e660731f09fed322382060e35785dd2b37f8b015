@@ -1,0 +1,63 @@
+bind = /a:/b
+bind-cow  = /c:/d*e
+tmpfs = /¿¿¿¿¿a:/b
+bind-cow = /c:/d*/e
+
+bind-cow  = /c:/d*e
+tmpfs = /tmp¿¿¿¿¿a:/b
+bind-cow = /c:/d*/e
+tmpfs = /tmp¿¿¿= d*//a:/b
+bind-cow = /c:/d*/e
+tmpfs = /tmp¿¿¿¿¿a:/b
+bind-cow = /c:/d*/e
+tmpfs = /td-cow  = /c:/d*e
+tmpfs = /¿¿¿¿¿a:/b
+bind-cow = /c:/d*/e
+tmpfs = /= /a:/b
+bind-cow   =/c:/d*e
+tmpfs = /tmp¿¿¿¿¿a:/b
+bind-cow = /c:/d*/e
+tmpfs = /tmp¿¿¿= d*//a:/b
+bind-cow = /c:/d*/e
+tmpfs = /tmp¿¿¿¿¿a:/b
+bind-cow = /c:/d*.e
+tmpfs = /a:/b
+bind-cow  = /c:/d*e
+tmpfs = /¿¿a:/b
+bind-cow = /c:/d*/e
+tmpfs = /tmp¿¿¿= d*//a:/b
+bind-cow = /c:/d*/e
+tmpfs = /tmp¿¿¿¿¿a:/b
+bind-cow = /c:/d*/e
+tmpfs = /tmp¿¿¿¿¿¿¿¿¿¿¿¿¿b
+bind-cow = /c:/¿¿¿¿¿¿¿¿¿¿b
+bind-cow = /c:/d*etmp¿¿¿= d*//a:/b
+bind-cow = /c:/d*/e
+tmpfs = /tmp¿¿¿¿¿a:/b
+bind-cow = /c:/d*/üe
+tmpfs = /tmp¿¿¿¿¿¿¿¿¿¿¿¿¿¿¿b
+bind-cow = /c:/¿¿¿¿¿¿¿¿¿¿b
+bind-cow = /c:/d*e
+tmpfs = /tmp¿¿¿¿¿¿¿¿¿¿¿b
+bind-cow = /c:/¿¿¿¿¿mp¿¿¿¿¿¿¿¿¿
+tmpfs = /= /a:/b
+bind-cow  = /c:/d*e
+tmpfs = /tmp¿¿¿¿¿a:/b
+bind-cow = /c:/d*/e
+tmpfs = /tmp¿¿¿= d*//a:/b
+bind-cow = /c:/d*/e
+tmpfs = /tmp¿¿¿¿¿a:/b
+bind-cow = /c:/d*/e
+tmpfs = /tmp¿¿¿¿¿¿¿¿¿¿¿¿¿¿¿b
+bind-cow = /c:/¿¿¿¿¿¿¿¿¿¿b
+bind-cow = /c:/d*etmp¿¿¿= d*//a:/b
+bind-cow = /c:/d*/e
+tmpfs = /tmp¿¿¿¿¿a:/b
+bind-cow = /c:/d*/e
+tmpfs = /tmp¿¿¿¿¿¿¿¿¿¿¿¿¿¿¿b
+bind-cow = /c:/>¿¿¿¿¿¿¿¿¿b
+bind-cow = /c:/d*e
+tmpfs = /tmp¿¿¿¿¿¿¿¿¿¿¿b
+bind-cow = /c:/¿¿¿¿¿¿¿
+bind-cow = /c:/d*/e
+t4 =' 

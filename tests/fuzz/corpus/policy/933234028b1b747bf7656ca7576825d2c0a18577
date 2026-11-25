@@ -1,0 +1,19 @@
+max-mem = 2G
+max-mem =0G
+max-mem =1m
+#0aG
+max-mem =0m
+
+max-mem =0m
+#max= 1G
+max-mem =1100m
+#0= 1G
+max-mem =1m
+#0= 2G
+max-mem=1m
+#0G1G
+#= 1G
+max-mem =0m
+#-aG
+max-mem =1m
+axm

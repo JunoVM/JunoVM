@@ -1,0 +1,6 @@
+seccomp = strict
+
+nesting = allow
+compat32 = yes
+landlock-rw= /y
+init-dumpable =) n t

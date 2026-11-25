@@ -78,7 +78,8 @@ int ns_fds_prepare(struct ns_ctx *ctx)
 
 	if (park(&ctx->errfd, highest_target + 1) < 0 ||
 	    park(&ctx->tmofd, highest_target + 1) < 0 ||
-	    park(&ctx->ttyfd, highest_target + 1) < 0)
+	    park(&ctx->ttyfd, highest_target + 1) < 0 ||
+	    park(&ctx->learnfd, highest_target + 1) < 0)
 		return -1;
 
 	int highest_own = ctx->errfd;
@@ -86,6 +87,8 @@ int ns_fds_prepare(struct ns_ctx *ctx)
 		highest_own = ctx->tmofd;
 	if (ctx->ttyfd > highest_own)
 		highest_own = ctx->ttyfd;
+	if (ctx->learnfd > highest_own)
+		highest_own = ctx->learnfd;
 
 	/* two passes so a source that is another move's target is not clobbered */
 	for (int i = 0; i < move_count; i++) {
@@ -109,6 +112,8 @@ int ns_fds_prepare(struct ns_ctx *ctx)
 		keep_fds[keep_count++] = ctx->tmofd;
 	if (ctx->ttyfd >= 0)
 		keep_fds[keep_count++] = ctx->ttyfd;
+	if (ctx->learnfd >= 0)
+		keep_fds[keep_count++] = ctx->learnfd;
 	return 0;
 }
 
@@ -279,7 +284,7 @@ int ns_harden(struct ns_ctx *ctx)
 	if (drop_caps(spec->keepcaps | (spec->nesting ? NESTING_CAPS : 0)) < 0)
 		ns_die(ctx, "drop capabilities");
 
-	rc = ns_seccomp_apply(spec);
+	rc = ns_seccomp_apply(ctx);
 	if (rc < 0) {
 		errno = -rc;
 		ns_die(ctx, "seccomp");

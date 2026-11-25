@@ -32,6 +32,10 @@ struct juno_spec {
 	uint64_t limit[JUNO_LIMIT_MAX];
 	bool limit_set[JUNO_LIMIT_MAX];
 	int seccomp;
+	long *seccomp_nrs; int seccomp_nn;		/* file: profile, native and i386 allow numbers */
+	long *seccomp_nrs32; int seccomp_nn32;
+	char *seccomp_path;	/* file: PATH, as given (not saved as a bare key) */
+	char learn_out[600];	/* not saved: where a learn cell writes its list (supervisor sets it) */
 	uint64_t keepcaps;
 	struct juno_ll *ll; int nll;
 	char **argv;
@@ -44,6 +48,7 @@ struct juno_spec {
 	int init;
 	char *netname;
 	int init_nodump, init_dump_set, nesting, restart, max_restarts, compat32;
+	bool compat_pids;		/* sh --compat: share the host pid namespace (not saved for qemu) */
 	bool nat_host, nat_lan, idmap_full, user_set;
 	char **egress_deny, **egress_allow; int n_deny, n_allow;
 	char **proxy_allow; int nproxy;
@@ -76,6 +81,7 @@ struct juno_cell {
 	char *cgprocs;			/* cgroup.procs that exec'd processes join */
 	char *rm_resolv;		/* resolv.conf mountpoint we created in a dir/overlay root */
 	int tmofd, ttyfd;		/* init timeout report; pty master of run -t */
+	pid_t learnpid;			/* --seccomp learn: the process serving the listener */
 	int ipidfd;			/* the cell init (pidfd), may differ from pidfd */
 	pid_t fwdpid;			/* publish forwarder */
 	juno_spec *spec;		/* private copy, used by exec */
@@ -122,6 +128,8 @@ int ctl_v1_connect(const char *name);
 int ctl_v1_request(int fd, const char *op, const char *extra, const int *fds, int nfds, struct json **out, int *resp_fd);
 int ctl_reply_status(const struct json *reply);
 int ctl_read_json(int fd, struct json **reply, int *resp_fd);
+int ctl_parse_frame(const char *buf, size_t len, char **body, size_t *body_len);
+int ctl_decode_json(const char *text, size_t len, struct json **reply, char *errtext, size_t errlen);
 int ctl_lock_held(const char *runtime_dir);
 int ctl_state_value(const char *path, const char *key, char *out, size_t len);
 int juno_cell_stop_nowait(const char *name, int grace_s);
@@ -186,6 +194,7 @@ int juno_policy_text(const juno_spec *s, char **text);
 int juno_spec_write(const juno_spec *s, FILE *f);
 void juno_put_key_value(FILE *fp, const char *key, const char *value);	/* "key = value" with the value escaped */
 int juno_spec_read(FILE *f, const char *label, juno_spec **out);
+int juno_spec_parse_text(const char *text, size_t len, const char *label, juno_spec **out);
 juno_spec *juno_spec_dup(const juno_spec *s);
 #define JUNO_MAX_VALUE (1u << 20)	/* longest accepted value; keeps every spec line far below the reader limit */
 int juno_parse_cidr(const char *t, uint32_t *addr, int *plen);

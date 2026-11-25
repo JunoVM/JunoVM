@@ -1,0 +1,17 @@
+bind =ç//a:/b
+bind-cow = /c://e
+tmpfs = /e
+tmpfs = /tmp
+mask = /-cow /c:/d:/e
+tmpfs = /e
+tmpfs = /tmp
+mask = /a:/b
+bind-cow = /c:/d:/e
+tmpfs = /e
+tmpfs = /tmp
+mask = /-co
+tmpfs = /e
+tmpfs = /tmp
+mask = /oc/kcore
+mask = /p/tmp
+mask = /-cowverlay

@@ -1,0 +1,4 @@
+backend = qemu
+qemu.cpus = 2
+qemu.image=  /img
+qemu.machine = ÿÿ~b\“\|61\pl1\p~\~|41\p~b\“\|4énx == a\~b\“\c

@@ -1,0 +1,6 @@
+ #low
+compat32 = yes
+landlock-ro =5w
+compat32 = yes
+compat32 = yes
+R'

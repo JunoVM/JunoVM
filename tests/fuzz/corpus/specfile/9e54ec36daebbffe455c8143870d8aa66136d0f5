@@ -1,0 +1,2 @@
+net = nat
+egress-allow =7.691.0.6

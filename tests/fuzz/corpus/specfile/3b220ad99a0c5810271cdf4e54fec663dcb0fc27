@@ -1,0 +1,2 @@
+net = nat
+qemu.kernel =

@@ -1,0 +1,34 @@
+egress-allow = .*corp:444
+egress-allow =%:22144
+egress-allow =%:2orp:444
+egress-allow = .,corp:444
+egress-allow =%:22144
+egress-allow =%:1orp:444
+egress-allow =%:2214.*corporp:444
+egress-allow =%:22144
+egress-allow =%:2orp:444
+egress-allow = orp:444
+egress-allow =%:22144
+egress-allow =%:2orp:444
+egress-allow =%:2214.*cocorp:444
+egress-allow =%:22144
+egress-allow =%:2orp:444
+egress-allow =%:2214.*corporp:444
+egress-allow =%:22144
+egress-allow =%:2orp:444
+egress-allow = .*corp:444
+egress-allow =%:22144
+egress-allow =%:22144
+egress-allow =%:2orp:444
+egress-allow =%:2214.*coow=%:2orp:444
+egress-allow = .:4
+egress-allow =%:22144
+egress-allow =%:444
+egress-allow =%:221rp:444
+egress-allow =%:22144
+egress-allow =%:2orp:444
+egress-allow =%corp:444
+egress-allow =%:22144
+egress-allow =%p:444
+egp:s-a4
+egr:4egress

@@ -1,0 +1,3 @@
+
+egress-deny = 12.168.0.0/3
+egress-route = app=https://4ex-------------pample-------------------%

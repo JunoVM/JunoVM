@@ -1,0 +1,9 @@
+workspace =ck
+delegate = yes
+cwd = /homeworks
+delegate = yes
+cwd = /homk
+delegate = yes
+cwd = /ock
+delegate = yes
+cwd = /

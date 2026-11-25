@@ -1,0 +1,9 @@
+backend = qemu
+qemu.cpus = 2
+qemu.image = /end = qemu
+qemu.cpus = 2
+qemu.image = /iineššš
+qemu.cpus = 2
+qemu.image = /end = qem
+qemu.cpus = 2
+qemu.image = /ic

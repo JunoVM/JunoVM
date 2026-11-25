@@ -1,0 +1,5 @@
+egress-allow =tt:443
+egress-route = r
+allow-preset = er
+writable-root =/
+allow-device = /dv

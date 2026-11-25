@@ -1,0 +1,6 @@
+bind = /a:/b
+bind-cow = /c:/d:/e
+tmpfs = /tm:/b
+bind-cow = /c://+m://b
+bind-cow = /c:/dtm:/b
+bind-cow = /c:/d:/

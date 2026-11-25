@@ -1,0 +1,4 @@
+
+qemu.machine =i
+qemu.machine= 2
+qemu.machine=i

@@ -1,0 +1,2 @@
+bind =/c:/d
+policy-data = writable-root = /run-s\n=

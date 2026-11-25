@@ -1,0 +1,5 @@
+net = nat
+egress-allow = 10.0.0.0/8
+egress-deny = 192.168.0.0/16
+egress-proxy-allow =UUUUUUUUUUUUUUUUUUUUUUUÚÚÚÚÚÚÚÚUUUUUUUUUtttle.com:42
+eg#

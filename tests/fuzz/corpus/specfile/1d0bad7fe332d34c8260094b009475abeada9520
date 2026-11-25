@@ -1,0 +1,10 @@
+net = nat
+egress-allow = 65.0.0.0/8
+egress-deny = 192.168.0.0/1
+egress-proxy-allow = exam\.com:095
+
+egress-allow = 65.0.0.0/8
+egress-deny = 192.168.0.0/16
+egress-proxy-allow = exam\.com:448
+egress-deny = 192.168.0.6
+eg-r-pecret=secreŒÎ.co

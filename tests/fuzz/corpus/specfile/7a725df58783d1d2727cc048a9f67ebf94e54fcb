@@ -1,0 +1,7 @@
+backend = qemu
+qemu.cpus = 2
+qemu.image = / qu
+qemu.cpus = 3
+qemu.image = /ipubl
+qemu.cpus = 1
+qeeck

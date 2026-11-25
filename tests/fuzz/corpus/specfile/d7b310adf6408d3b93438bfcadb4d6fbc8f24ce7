@@ -1,0 +1,13 @@
+workspace  = 
+publish= 12780:80
+keep-cap= sys_admin
+apparmor = fo
+publish= 06389:80
+keep-cap= sys_admin
+apparmor = fooi= 
+publish= 12780:80
+keep-cap= sys_admin
+apparmor = fo
+publish= 12780:80
+keep-cap= sys_admin
+apocainPids =

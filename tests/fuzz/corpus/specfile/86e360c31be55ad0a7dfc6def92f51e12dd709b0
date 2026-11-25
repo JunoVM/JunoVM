@@ -1,0 +1,9 @@
+net = nat
+egress-allow = 1.00.0.0/8
+egress-proxy-allow = example.com:443
+egress-allow  = 192.168.0.0/16
+egress-proxy-allow = examphcom:443
+egress-route = app=https://eom424.2.0/1
+egress-proxy-allow = example.com:16
+egress-proxy-allow = exaple.Mcom:886
+egre://eamle,coes%

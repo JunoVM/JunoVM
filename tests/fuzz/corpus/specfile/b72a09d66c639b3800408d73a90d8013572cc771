@@ -1,0 +1,3 @@
+net =nat
+
+egress-route = app=https://z‚ac

@@ -1,0 +1,4 @@
+writable-root= /at
+allow-net= shared
+allow-backend = ns
+r/a

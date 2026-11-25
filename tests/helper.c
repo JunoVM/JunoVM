@@ -474,6 +474,14 @@ int main(int argc, char **argv)
 	if (!strcmp(argv[1], "openmany")) return cmd_openmany();
 	if (!strcmp(argv[1], "zombies")) return cmd_zombies();
 	if (!strcmp(argv[1], "userns")) return report("unshare-user", unshare(CLONE_NEWUSER));
+	if (!strcmp(argv[1], "raw") && argc > 2) {
+		char what[32];
+		long nr = strtol(argv[2], NULL, 0);
+
+		snprintf(what, sizeof what, "raw %ld", nr);
+		errno = 0;
+		return report(what, syscall(nr, 0, 0, 0, 0, 0, 0) < 0 ? -1 : 0);
+	}
 	if (!strcmp(argv[1], "keyctl"))
 		return report("keyctl", syscall(SYS_keyctl, 0 /* GET_KEYRING_ID */, -3, 0) >= 0 ||
 			errno != EPERM ? 0 : -1);

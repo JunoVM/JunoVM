@@ -1,0 +1,2 @@
+argv  =t¢t
+policy-data = writable-root = /t-s \nallow-device  =/ap=/p//t-s =„ apppc\nallow-device = /appps\nallow-device  =//=apppsice = /appps\nallow-device =//=x xx-appps\nallow-device  =//=x xxx x|x-appps\nallow-device  =//t-s\nallow-device = /apps\nallow-device  =//=x xxxice = /appps\nallow-device  =//= = //

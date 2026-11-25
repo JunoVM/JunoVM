@@ -1,0 +1,5 @@
+#
+compat32 = yes
+landlock-ro =55w
+compat32= yes
+landlock-ro= sR

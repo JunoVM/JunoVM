@@ -1,0 +1,14 @@
+net = nat
+egress-allow = 65.0.0.0/8
+egress-deny = 192.168.0.0/1
+egress-proxy-allow = om:095
+
+egress-allow = 65.0.0.0/8
+egress-deny = 192.168.0.0/16
+egress-allow = 65.0.0.0/8
+egress-deny = 192.168.0.0/1
+egress-proxy-allow = e.com:095
+
+egress-allow = 65.0.0.0/8
+egress-deny = 192.168.0.0/16
+eress-proo

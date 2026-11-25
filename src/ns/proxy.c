@@ -55,7 +55,7 @@ static int host_allowed(const char *host, int port)
 		const char *colon = strrchr(entry, ':');
 		size_t entry_len;
 
-		if (atoi(colon + 1) != port)
+		if (!colon || atoi(colon + 1) != port)
 			continue;
 		entry_len = colon - entry;
 		if (entry_len > 2 && entry[0] == '*' && entry[1] == '.') {
@@ -71,14 +71,27 @@ static int host_allowed(const char *host, int port)
 	return 0;
 }
 
+static int write_all(int fd, const char *buf, size_t len)
+{
+	for (size_t done = 0; done < len; ) {
+		ssize_t sent = write(fd, buf + done, len - done);
+
+		if (sent < 0 && errno == EINTR)
+			continue;
+		if (sent <= 0)
+			return -1;
+		done += sent;
+	}
+	return 0;
+}
+
 void ns_proxy_reply(int fd, const char *status)
 {
 	char msg[200];
 	int len = snprintf(msg, sizeof msg,
 			   "HTTP/1.1 %s\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", status);
-	ssize_t written = write(fd, msg, len);
 
-	(void)written;
+	(void)write_all(fd, msg, (size_t)len);
 }
 
 void ns_proxy_log(const char *fmt, ...)
@@ -144,7 +157,7 @@ static void relay(int client, int upstream, const char *initial, size_t initial_
 	char buf[RELAY_BUF_SIZE];
 	int open_side[2] = { 1, 1 };
 
-	if (initial_len && write(upstream, initial, initial_len) == (ssize_t)initial_len)
+	if (initial_len && write_all(upstream, initial, initial_len) == 0)
 		*bytes_up += initial_len;
 
 	while (open_side[0] || open_side[1]) {
@@ -163,19 +176,16 @@ static void relay(int client, int upstream, const char *initial, size_t initial_
 			if (!(fds[side].revents & (POLLIN | POLLHUP | POLLERR)))
 				continue;
 			got = read(from, buf, sizeof buf);
+			if (got < 0 && errno == EINTR)
+				continue;
 			if (got <= 0) {
 				open_side[side] = 0;
 				shutdown(to, SHUT_WR);
 				continue;
 			}
-			for (ssize_t done = 0; done < got; ) {
-				ssize_t sent = write(to, buf + done, got - done);
-
-				if (sent <= 0) {
-					open_side[0] = open_side[1] = 0;
-					break;
-				}
-				done += sent;
+			if (write_all(to, buf, (size_t)got) < 0) {
+				open_side[0] = open_side[1] = 0;
+				continue;
 			}
 			if (side)
 				*bytes_down += got;
@@ -194,15 +204,21 @@ static char *read_request_head(int client, char *head, size_t *len)
 	while (!end) {
 		struct pollfd waiting = { client, POLLIN, 0 };
 		ssize_t got;
+		int pr;
 
 		if (*len >= HEAD_MAX) {
 			ns_proxy_reply(client, "431 Request Header Fields Too Large");
 			ns_proxy_log("proxy: denied (request head over %d bytes)\n", HEAD_MAX);
 			return NULL;
 		}
-		if (poll(&waiting, 1, HEAD_TIMEOUT_MS) <= 0)
+		do {
+			pr = poll(&waiting, 1, HEAD_TIMEOUT_MS);
+		} while (pr < 0 && errno == EINTR);
+		if (pr <= 0)
 			return NULL;
 		got = read(client, head + *len, HEAD_MAX - *len);
+		if (got < 0 && errno == EINTR)
+			continue;
 		if (got <= 0)
 			return NULL;
 		*len += got;
@@ -218,6 +234,7 @@ static int parse_connect_line(int client, char *head, size_t head_len, char **ho
 {
 	char *eol = memchr(head, '\r', head_len);
 	char *space1, *space2, *target, *colon, *port_end;
+	int junk = 0;
 
 	*eol = 0;
 	if (memchr(head, 0, eol - head)) {
@@ -243,7 +260,12 @@ static int parse_connect_line(int client, char *head, size_t head_len, char **ho
 	target = space1 + 1;
 	colon = strrchr(target, ':');
 	*port = colon ? strtol(colon + 1, &port_end, 10) : 0;
-	if (!colon || colon == target || *port_end || *port < 1 || *port > 65535 ||
+	if (colon) {
+		for (const char *q = colon + 1; *q; q++)
+			if (*q < '0' || *q > '9')
+				junk = 1;	/* only plain digits: no +443, no trailing text */
+	}
+	if (!colon || colon == target || junk || *port_end || *port < 1 || *port > 65535 ||
 	    strlen(target) > TARGET_MAX) {
 		ns_proxy_reply(client, "400 Bad Request");
 		ns_proxy_log("proxy: denied (malformed CONNECT target)\n");
@@ -257,12 +279,19 @@ static int parse_connect_line(int client, char *head, size_t head_len, char **ho
 		colon[-1] = 0;
 	}
 	for (char *p = *host; *p; p++) {
-		if ((unsigned char)*p <= ' ' || *p == '/' || *p == '@') {
+		if ((unsigned char)*p <= ' ' || *p == '/' || *p == '@' || *p == ':') {
 			ns_proxy_reply(client, "400 Bad Request");
 			ns_proxy_log("proxy: denied (bad character in host)\n");
 			return -1;
 		}
 		*p = tolower((unsigned char)*p);
+	}
+	/* "example.com." is the same name: drop one trailing dot so it still matches */
+	{
+		size_t hl = strlen(*host);
+
+		if (hl && (*host)[hl - 1] == '.')
+			(*host)[hl - 1] = 0;
 	}
 	return 0;
 }
@@ -298,7 +327,7 @@ static void handle(int client)
 		ns_proxy_log("proxy: CONNECT %.255s:%ld allowed but the connection failed\n", host, port);
 		return;
 	}
-	if (write(client, established, strlen(established)) < 0) {
+	if (write_all(client, established, strlen(established)) < 0) {
 		close(upstream);
 		return;
 	}

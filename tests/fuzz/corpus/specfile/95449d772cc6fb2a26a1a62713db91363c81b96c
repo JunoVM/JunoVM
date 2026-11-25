@@ -1,0 +1,4 @@
+backend = qemu
+qemu.cpus= 2
+qemu.image = /einit= 2
+qemu.image = /

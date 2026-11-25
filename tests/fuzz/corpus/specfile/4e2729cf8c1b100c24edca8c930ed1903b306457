@@ -1,0 +1,6 @@
+
+qemu.machine =i
+qemu.machine=2
+qemu.cpus = 2
+qemu.machine =i
+qemu.machine= 2u.mcm=i

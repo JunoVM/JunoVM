@@ -1,0 +1,5 @@
+workspace =min
+apparmor = odmin
+apparmor = foo
+preset = agent
+ecr

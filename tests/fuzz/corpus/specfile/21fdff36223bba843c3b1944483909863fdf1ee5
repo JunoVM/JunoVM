@@ -1,0 +1,2 @@
+argv  =x xxxx/@t
+policy-data = writable-root = /t-spps\nallow-device = ///

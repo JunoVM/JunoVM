@@ -30,6 +30,7 @@ reject() {
 reject keep-cap "'keep-cap' is ns-only" --keep-cap net_raw
 reject landlock "landlock" --landlock-ro /tmp
 reject seccomp-strict "seccomp = strict" --seccomp strict
+reject seccomp-allowlist "seccomp = allowlist" --seccomp allowlist
 reject idmap "idmap = full" --idmap full
 reject user "'user' is ns-only" --user 1000
 reject nesting "'nesting' is ns-only" --nesting

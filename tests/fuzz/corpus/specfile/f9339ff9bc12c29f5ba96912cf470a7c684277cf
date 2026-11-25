@@ -1,0 +1,2 @@
+net = nat
+egress-proxy-allow =:3example.com:44

@@ -1,0 +1,3 @@
+writable-root= /home
+writable-root = /wr2
+allow-device = /dev/ul

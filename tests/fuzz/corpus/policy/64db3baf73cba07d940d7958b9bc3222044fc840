@@ -1,0 +1,6 @@
+writable-root=/
+allow-device=/
+egress-route =m
+allow-preset=s
+allow-net=shared
+allow-backend=ns

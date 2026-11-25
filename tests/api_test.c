@@ -498,6 +498,7 @@ static void t_named_api(void)
 
 /* --- seccomp filter, run through a tiny classic-BPF interpreter --- */
 int ns_seccomp_build(int profile, int nesting, int compat32, struct sock_filter *out, int *n);
+#define MAX_FILTER 1024	/* NS_SECCOMP_MAXINS, the allowlist program is ~500 instructions */
 
 static unsigned bpf_run(const struct sock_filter *f, int n, const struct seccomp_data *d)
 {
@@ -602,7 +603,7 @@ static void t_seccomp_filter(void)
 	for (int prof = JUNO_SECCOMP_DEFAULT; prof <= JUNO_SECCOMP_STRICT; prof++)
 		for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
 			const struct bcase *c = &cases[i];
-			struct sock_filter f[256];
+			struct sock_filter f[MAX_FILTER];
 			int n = 0;
 			if (ns_seccomp_build(prof, c->nesting, c->compat, f, &n)) {
 				bad++;
@@ -618,7 +619,109 @@ static void t_seccomp_filter(void)
 			}
 		}
 	CHECK("api-seccomp-filter-interpreted", bad == 0, "%d (arch, nr, profile) cases through a BPF interpreter, %d wrong %s", total, bad, first);
-	struct sock_filter f[256];
+	/* the allowlist profile: default action ENOSYS, the default profile's argument checks on top */
+	static const struct acase {
+		unsigned arch;
+		int nr;
+		unsigned long long a0;
+		int compat, nesting;
+		unsigned want;
+		const char *what;
+	} acases[] = {
+		{ A64, 0, 0, 0, 0, A_ALLOW, "x86_64 read" },
+		{ A64, 321, 0, 0, 0, A_NOSYS, "x86_64 bpf" },
+		{ A64, 450, 0, 0, 0, A_NOSYS, "x86_64 450" },
+		{ A64, 165, 0, 0, 0, A_NOSYS, "x86_64 mount" },
+		{ A64, 101, 0, 0, 0, A_NOSYS, "x86_64 ptrace" },
+		{ A64, 425, 0, 0, 0, A_NOSYS, "x86_64 io_uring_setup" },
+		{ A64, 435, 0, 0, 0, A_NOSYS, "x86_64 clone3" },
+		{ A64, 435, 0, 0, 1, A_ALLOW, "x86_64 clone3 with nesting" },
+		{ A64, 272, 0x10000000, 0, 0, A_EPERM, "x86_64 unshare(NEWUSER)" },
+		{ A64, 272, 0x00020000, 0, 0, A_ALLOW, "x86_64 unshare(NEWNS)" },
+		{ A64, 272, 0x10000000, 0, 1, A_ALLOW, "x86_64 unshare(NEWUSER) with nesting" },
+		{ A64, 56, 0x10000000, 0, 0, A_EPERM, "x86_64 clone(NEWUSER)" },
+		{ A64, 56, 0x00000011, 0, 0, A_ALLOW, "x86_64 clone(SIGCHLD)" },
+		{ A64, 135, 0, 0, 0, A_ALLOW, "x86_64 personality(0)" },
+		{ A64, 135, 8, 0, 0, A_EPERM, "x86_64 personality(8)" },
+		{ A64, 0x40000000, 0, 0, 0, A_KILL, "x32 read" },
+		{ A64, 321, 0, 1, 0, A_NOSYS, "x86_64 bpf with compat32" },
+		{ AA64, 63, 0, 0, 0, A_KILL, "aarch64 read (foreign arch)" },
+		{ AA64, 40, 0, 0, 0, A_KILL, "aarch64 mount (foreign arch)" },
+		{ I386, 3, 0, 1, 0, A_ALLOW, "i386 read" },
+		{ I386, 3, 0, 0, 0, A_KILL, "i386 read, native only" },
+		{ I386, 20, 0, 1, 0, A_ALLOW, "i386 getpid" },
+		{ I386, 357, 0, 1, 0, A_NOSYS, "i386 bpf" },
+		{ I386, 21, 0, 1, 0, A_NOSYS, "i386 mount" },
+		{ I386, 103, 0, 1, 0, A_NOSYS, "i386 syslog" },
+		{ I386, 310, 0x10000000, 1, 0, A_EPERM, "i386 unshare(NEWUSER)" },
+		{ I386, 310, 0x00020000, 1, 0, A_ALLOW, "i386 unshare(NEWNS)" },
+		{ I386, 120, 0x10000000, 1, 0, A_EPERM, "i386 clone(NEWUSER)" },
+		{ I386, 435, 0, 1, 0, A_NOSYS, "i386 clone3" },
+		{ I386, 136, 6, 1, 0, A_EPERM, "i386 personality(6)" },
+		{ I386, 136, 0, 1, 0, A_ALLOW, "i386 personality(0)" },
+	};
+	bad = 0;
+	total = 0;
+	first[0] = 0;
+	for (size_t i = 0; i < sizeof acases / sizeof *acases; i++) {
+		const struct acase *c = &acases[i];
+		struct sock_filter f[MAX_FILTER];
+		int n = 0;
+
+		if (ns_seccomp_build(JUNO_SECCOMP_ALLOWLIST, c->nesting, c->compat, f, &n)) {
+			bad++;
+			continue;
+		}
+		struct seccomp_data d = { .nr = c->nr, .arch = c->arch, .args = { c->a0 } };
+		unsigned got = bpf_run(f, n, &d);
+
+		total++;
+		if (got != c->want) {
+			if (!first[0]) snprintf(first, sizeof first, "%s: got %#x want %#x", c->what, got, c->want);
+			bad++;
+		}
+	}
+	CHECK("api-seccomp-allowlist-interpreted", bad == 0, "%d allowlist cases through a BPF interpreter, %d wrong %s", total, bad, first);
+	/* learn: the allowlist with the unlisted default answered by a notification */
+	static const struct acase lcases[] = {
+		{ A64, 0, 0, 0, 0, A_ALLOW, "x86_64 read" },
+		{ A64, 450, 0, 0, 0, SECCOMP_RET_USER_NOTIF, "x86_64 unlisted 450" },
+		{ A64, 321, 0, 0, 0, A_NOSYS, "x86_64 bpf" },
+		{ A64, 435, 0, 0, 0, A_NOSYS, "x86_64 clone3 still ENOSYS" },
+		{ A64, 272, 0x10000000, 0, 0, A_EPERM, "x86_64 unshare(NEWUSER)" },
+		{ A64, 135, 8, 0, 0, A_EPERM, "x86_64 personality(8)" },
+		{ A64, 0x40000000, 0, 0, 0, A_KILL, "x32 read" },
+		{ A64, 450, 0, 1, 0, SECCOMP_RET_USER_NOTIF, "x86_64 unlisted 450 with compat32" },
+		{ AA64, 63, 0, 0, 0, A_KILL, "aarch64 read (foreign arch)" },
+		{ I386, 3, 0, 1, 0, A_ALLOW, "i386 read" },
+		{ I386, 21, 0, 1, 0, SECCOMP_RET_USER_NOTIF, "i386 unlisted mount" },
+		{ I386, 435, 0, 1, 0, A_NOSYS, "i386 clone3 still ENOSYS" },
+		{ I386, 357, 0, 1, 0, A_NOSYS, "i386 bpf" },
+		{ I386, 103, 0, 1, 0, A_NOSYS, "i386 syslog" },
+	};
+	bad = 0;
+	total = 0;
+	first[0] = 0;
+	for (size_t i = 0; i < sizeof lcases / sizeof *lcases; i++) {
+		const struct acase *c = &lcases[i];
+		struct sock_filter f[MAX_FILTER];
+		int n = 0;
+
+		if (ns_seccomp_build(JUNO_SECCOMP_LEARN, c->nesting, c->compat, f, &n)) {
+			bad++;
+			continue;
+		}
+		struct seccomp_data d = { .nr = c->nr, .arch = c->arch, .args = { c->a0 } };
+		unsigned got = bpf_run(f, n, &d);
+
+		total++;
+		if (got != c->want) {
+			if (!first[0]) snprintf(first, sizeof first, "%s: got %#x want %#x", c->what, got, c->want);
+			bad++;
+		}
+	}
+	CHECK("api-seccomp-learn-interpreted", bad == 0, "%d learn cases through a BPF interpreter, %d wrong %s", total, bad, first);
+	struct sock_filter f[MAX_FILTER];
 	int n1 = 0, n2 = 0;
 	ns_seccomp_build(JUNO_SECCOMP_STRICT, 0, 0, f, &n1);
 	ns_seccomp_build(JUNO_SECCOMP_STRICT, 0, 1, f, &n2);
@@ -626,6 +729,81 @@ static void t_seccomp_filter(void)
 #else
 	SKIP("api-seccomp-filter-interpreted", "x86_64 only");
 #endif
+}
+
+/* file: profile parser — the learned format parses, deny/unknown/missing are refused */
+int ns_seccomp_parse(const char *path, long **nrs, int *nn, long **nrs32, int *nn32,
+		     char *why, size_t wlen);
+
+static void t_seccomp_file_parse(void)
+{
+	char why[300] = "", first[300] = "", path[] = "/tmp/juno-learn-XXXXXX";
+	long *nrs = NULL, *nrs32 = NULL;
+	int nn = 0, nn32 = 0, bad = 0, total = 0;
+	int fd = mkstemp(path);
+
+	if (fd < 0) {
+		SKIP("api-seccomp-file-parse", "mkstemp: %s", strerror(errno));
+		return;
+	}
+	close(fd);
+
+#define PARSE(text) do { \
+		if (fd = open(path, O_WRONLY | O_TRUNC), fd < 0 || \
+		    write(fd, text, strlen(text)) != (ssize_t)strlen(text)) { \
+			if (fd >= 0) close(fd); \
+			snprintf(first, sizeof first, "cannot write %s", path); \
+			bad++; \
+		} else { \
+			close(fd); \
+			free(nrs); free(nrs32); \
+			nrs = nrs32 = NULL; nn = nn32 = 0; why[0] = 0; \
+			total++; \
+		} \
+	} while (0)
+
+	PARSE("read\n# a comment\n\nptrace\n450\ni386:21\n");
+	if (total && !bad) {
+		int rc = ns_seccomp_parse(path, &nrs, &nn, &nrs32, &nn32, why, sizeof why);
+		int has450 = 0;
+
+		for (int i = 0; i < nn; i++)
+			has450 |= nrs[i] == 450;
+		if (rc || nn != 3 || !has450 || nn32 != 1 || nrs32[0] != 21) {
+			bad++;
+			snprintf(first, sizeof first, "learned format: rc %d nn %d/%d nrs32 %d/%ld %s",
+				 rc, nn, has450 ? 3 : 0, nn32, nrs32 ? (long)nrs32[0] : -1L, why);
+		}
+	}
+	PARSE("bpf\n");
+	if (total && !bad) {
+		if (ns_seccomp_parse(path, &nrs, &nn, &nrs32, &nn32, why, sizeof why) != -EINVAL ||
+		    !strstr(why, "deny list")) {
+			bad++;
+			snprintf(first, sizeof first, "deny name not refused: %s", why);
+		}
+	}
+	PARSE("definitely_not_a_syscall\n");
+	if (total && !bad) {
+		if (ns_seccomp_parse(path, &nrs, &nn, &nrs32, &nn32, why, sizeof why) != -EINVAL ||
+		    !strstr(why, "unknown syscall")) {
+			bad++;
+			snprintf(first, sizeof first, "unknown name not refused: %s", why);
+		}
+	}
+	if (!bad) {
+		total++;
+		if (ns_seccomp_parse("/tmp/juno-no-such-learned-file", &nrs, &nn, &nrs32, &nn32,
+				     why, sizeof why) != -EINVAL || !strstr(why, "cannot read")) {
+			bad++;
+			snprintf(first, sizeof first, "missing file not refused: %s", why);
+		}
+	}
+#undef PARSE
+	free(nrs);
+	free(nrs32);
+	unlink(path);
+	CHECK("api-seccomp-file-parse", bad == 0, "%d file: parser cases, %d wrong %s", total, bad, first);
 }
 
 /* --- concurrent starts --- */
@@ -916,6 +1094,8 @@ int main(void)
 	atexit(cleanup_dirs);
 	signal(SIGINT, on_fatal); signal(SIGTERM, on_fatal); signal(SIGSEGV, on_fatal);
 	signal(SIGFPE, on_fatal); signal(SIGABRT, on_fatal);
+	t_seccomp_filter();	/* pure BPF interpretation, no backend needed */
+	t_seccomp_file_parse();	/* pure parser, no backend needed */
 	char probe[1024];
 	if (juno_probe("ns", probe, sizeof probe) != 0) {
 		SKIP("api-all", "namespace backend unavailable: %s", probe);
@@ -941,7 +1121,6 @@ int main(void)
 	t_pass_fd();
 	t_start_error();
 	t_tmpdir_clean();
-	t_seccomp_filter();
 	t_compat32_spec();
 	t_timeout_oob();
 	t_threads();

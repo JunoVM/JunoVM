@@ -40,6 +40,18 @@
 #define PROXY_URL "http://127.0.0.1:3128"
 #define CELL_NS (CLONE_NEWNS | CLONE_NEWPID | CLONE_NEWIPC | CLONE_NEWUTS)
 
+/* --compat keeps the host pid namespace: the cell's processes keep the host's pids and the
+ * host's own /proc can be bound in (a fresh procfs needs a pid namespace the cell's user
+ * namespace owns). */
+static unsigned long long cell_ns_flags(const juno_spec *spec)
+{
+	unsigned long long flags = CELL_NS;
+
+	if (spec->compat_pids)
+		flags &= ~CLONE_NEWPID;
+	return flags;
+}
+
 /* the init exited, was reaped or the supervisor vanished before the sync byte arrived */
 static void wait_for_sync(struct ns_ctx *ctx, char *sync)
 {
@@ -92,6 +104,7 @@ static void child_main(struct ns_ctx *ctx)
 		close(ctx->ttyfd);
 		ctx->ttyfd = -1;
 	}
+	/* learn: ns_harden installs the filter with NEW_LISTENER and sends it out on learnfd */
 
 	ns_cgroup_delegate(ctx);
 	if (chdir(cwd) < 0)
@@ -139,7 +152,7 @@ static void launcher_main(struct ns_ctx *ctx)
 
 	if (pipe2(init_sync, O_CLOEXEC) < 0)
 		ns_die(ctx, "pipe");
-	clone_rc = clone3(CELL_NS | CLONE_NEWUSER, &init_pidfd);
+	clone_rc = clone3(cell_ns_flags(ctx->spec) | CLONE_NEWUSER, &init_pidfd);
 	if (clone_rc < 0)
 		ns_die(ctx, "clone3 (cell)");
 	if (clone_rc == 0) {
@@ -278,7 +291,8 @@ static int validate_spec(const juno_spec *spec)
 			    spec->uid, spec->gid);
 		return -EINVAL;
 	}
-	if (spec->user_set && (spec->keepcaps || spec->nesting)) {
+	if (spec->user_set && (spec->uid || spec->gid) && (spec->keepcaps || spec->nesting)) {
+		/* sh --chroot --as-root is user 0 with kept capabilities: that stays allowed */
 		juno_seterr("a cell with a user cannot keep capabilities or allow nesting");
 		return -EINVAL;
 	}
@@ -411,12 +425,16 @@ static void abort_start(juno_cell *cell, pid_t pid, int pidfd)
 	if (cell->ttyfd >= 0)
 		close(cell->ttyfd);
 	cell->pidfd = cell->ipidfd = cell->tmofd = cell->ttyfd = -1;
+	if (cell->learnpid > 0) {
+		waitpid(cell->learnpid, NULL, 0);
+		cell->learnpid = 0;
+	}
 	cell->done = true;
 }
 
 /* Everything a start opens in the parent; closed again on every exit path. */
 struct start_fds {
-	int sync[2], err[2], ipid[2], timeout[2], tty[2];
+	int sync[2], err[2], ipid[2], timeout[2], tty[2], learn[2];
 };
 
 static void close_start_fds(struct start_fds *fds)
@@ -432,6 +450,8 @@ static void close_start_fds(struct start_fds *fds)
 			close(fds->timeout[i]);
 		if (fds->tty[i] >= 0)
 			close(fds->tty[i]);
+		if (fds->learn[i] >= 0)
+			close(fds->learn[i]);
 	}
 }
 
@@ -446,6 +466,8 @@ static void run_cloned_child(struct ns_ctx *ctx, struct start_fds *fds, int *lis
 		close(fds->timeout[0]);
 	if (fds->tty[0] >= 0)
 		close(fds->tty[0]);
+	if (fds->learn[0] >= 0)
+		close(fds->learn[0]);
 	for (int i = 0; i < listener_count; i++)
 		close(listen_fds[i]);
 	if (shared)
@@ -500,7 +522,9 @@ static int configure_cell(const juno_spec *spec, juno_cell *cell, pid_t pid, int
 	return 0;
 }
 
-/* Wait for the child's start report; its failure step is turned into an error. */
+/* Wait for the child's start report; its failure step is turned into an error.
+ * A payload that cannot be executed maps to the shell's exit codes: ENOENT 127,
+ * anything else 126 (juno's own failures stay 125). */
 static int read_child_report(int err_fd)
 {
 	struct ns_err report;
@@ -513,6 +537,10 @@ static int read_child_report(int err_fd)
 	if (got > (ssize_t)sizeof report.err) {
 		report.step[ERRMSG_MAX - 1] = 0;
 		report_child_error(&report);
+		if (!strncmp(report.step, "exec ", 5) && report.err != ENOENT && report.err != ENOTDIR)
+			return 126;
+		if (!strncmp(report.step, "exec ", 5))
+			return 127;
 		return -(report.err ? report.err : EIO);
 	}
 	if (got < 0) {
@@ -524,8 +552,9 @@ static int read_child_report(int err_fd)
 
 static int ns_start(const juno_spec *spec, juno_cell *cell)
 {
-	struct ns_ctx ctx = { .spec = spec, .userfd = -1, .netfd = -1, .ipfd = -1, .tmofd = -1, .ttyfd = -1 };
-	struct start_fds fds = { { -1, -1 }, { -1, -1 }, { -1, -1 }, { -1, -1 }, { -1, -1 } };
+	struct ns_ctx ctx = { .spec = spec, .userfd = -1, .netfd = -1, .ipfd = -1, .tmofd = -1,
+			      .ttyfd = -1, .learnfd = -1 };
+	struct start_fds fds = { { -1, -1 }, { -1, -1 }, { -1, -1 }, { -1, -1 }, { -1, -1 }, { -1, -1 } };
 	char work[4200] = "";
 	char stage[4200] = "";
 	const char *tmpdir = getenv("TMPDIR");
@@ -539,6 +568,7 @@ static int ns_start(const juno_spec *spec, juno_cell *cell)
 	char sync;
 
 	cell->ipidfd = cell->tmofd = cell->ttyfd = -1;
+	cell->learnpid = 0;
 	rc = validate_spec(spec);
 	if (rc)
 		return rc;
@@ -610,7 +640,9 @@ static int ns_start(const juno_spec *spec, juno_cell *cell)
 
 	if (pipe2(fds.sync, O_CLOEXEC) < 0 || pipe2(fds.err, O_CLOEXEC) < 0 || pipe2(fds.ipid, O_CLOEXEC) < 0 ||
 	    (spec->limit_set[JUNO_LIMIT_TIMEOUT_MS] && pipe2(fds.timeout, O_CLOEXEC | O_NONBLOCK) < 0) ||
-	    (spec->tty && socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, fds.tty) < 0)) {
+	    (spec->tty && socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, fds.tty) < 0) ||
+	    (spec->seccomp == JUNO_SECCOMP_LEARN &&
+	     socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, fds.learn) < 0)) {
 		juno_seterr("pipe: %s", strerror(errno));
 		rc = -errno;
 		goto out;
@@ -621,8 +653,9 @@ static int ns_start(const juno_spec *spec, juno_cell *cell)
 	ctx.ipfd = fds.ipid[1];
 	ctx.tmofd = fds.timeout[1];
 	ctx.ttyfd = fds.tty[1];
+	ctx.learnfd = fds.learn[1];
 
-	clone_flags = shared ? 0 : (CELL_NS | CLONE_NEWUSER);
+	clone_flags = shared ? 0 : (cell_ns_flags(spec) | CLONE_NEWUSER);
 	if (!shared && (spec->net == JUNO_NET_NONE || spec->net == JUNO_NET_NAT))
 		clone_flags |= CLONE_NEWNET;
 	fflush(NULL);
@@ -654,6 +687,10 @@ static int ns_start(const juno_spec *spec, juno_cell *cell)
 	if (fds.tty[1] >= 0) {
 		close(fds.tty[1]);
 		fds.tty[1] = -1;
+	}
+	if (fds.learn[1] >= 0) {
+		close(fds.learn[1]);
+		fds.learn[1] = -1;
 	}
 	cell->pid = pid;
 	cell->pidfd = pidfd;
@@ -691,6 +728,29 @@ static int ns_start(const juno_spec *spec, juno_cell *cell)
 		juno_seterr("start: pty master not received");
 		rc = -EIO;
 		goto abort;
+	}
+	if (spec->seccomp == JUNO_SECCOMP_LEARN) {
+		int listener = ns_recv_fd(fds.learn[0]);
+
+		if (listener < 0) {
+			juno_seterr("start: seccomp listener not received");
+			rc = -EIO;
+			goto abort;
+		}
+		fflush(NULL);
+		cell->learnpid = fork();
+		if (cell->learnpid < 0) {
+			close(listener);
+			juno_seterr("fork: %s", strerror(errno));
+			rc = -errno;
+			goto abort;
+		}
+		if (cell->learnpid == 0) {
+			/* serve the cell until its filter is gone, then write what it learned */
+			ns_seccomp_learn_loop(listener, spec->learn_out[0] ? spec->learn_out : NULL);
+			_exit(0);
+		}
+		close(listener);
 	}
 
 	cell->spec = juno_spec_dup(spec);
@@ -838,6 +898,11 @@ static void ns_release(juno_cell *cell)
 		close(cell->tmofd);
 	if (cell->ttyfd >= 0)
 		close(cell->ttyfd);
+	if (cell->learnpid > 0) {	/* its filter is gone with the cell; it writes the list and exits */
+		while (waitpid(cell->learnpid, NULL, 0) < 0 && errno == EINTR)
+			;
+		cell->learnpid = 0;
+	}
 	free(cell->cgprocs);
 
 	if (cell->rm_resolv) {	/* the empty mountpoint file we created in the user's rootfs */

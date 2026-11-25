@@ -1,0 +1,4 @@
+backend = qemu
+qemu.cpus = 1
+qemu.image = /
+qemu.machine = ÿÿppppachine = ÿÿÿ=ÿÿÿÿÿppppppppppppppppppppargv =ÿÿrun-pppppargv =qemu.machineÿun-s&@wseÿpippppppppppppppargv =ÿun-s&@wseccork = ÿÿÿ=ÿÿÿÿÿppppppppppppppppppppargv =ÿÿrun-s&@wsecco

@@ -1,0 +1,16 @@
+workspace  = 
+publish= 12780:80
+keep-cap= sys_admin
+apparmor = fo
+keep-cap= sys_admin
+apparmor = foo= 
+publish= 12780:80
+keep-cap= sys_admin
+workspace  = 
+publish= 12780:80
+keep-cap= sys_admin
+apparmor = fo
+publish= 33950:80
+keep-cap= sys_admin
+keep-cap=r = f
+80caps’ =

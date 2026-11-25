@@ -1,0 +1,5 @@
+bind =ç:/e
+tmpfs = /e
+tmpfs = /:/d:/e
+tmpfs =/e
+tmpfs = /tmp

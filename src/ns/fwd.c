@@ -168,7 +168,7 @@ static int finish_connect(struct conn *conn)
 	if (recvmsg(conn->helper_sock, &msg, MSG_CMSG_CLOEXEC | MSG_DONTWAIT) > 0 && result == 0) {
 		struct cmsghdr *cmsg = CMSG_FIRSTHDR(&msg);
 
-		if (cmsg && cmsg->cmsg_type == SCM_RIGHTS)
+		if (cmsg && cmsg->cmsg_type == SCM_RIGHTS && cmsg->cmsg_len >= CMSG_LEN(sizeof(int)))
 			memcpy(&fd, CMSG_DATA(cmsg), sizeof fd);
 	}
 	close(conn->helper_sock);
@@ -291,6 +291,7 @@ static void accept_clients(struct fwd_state *fwd, uint64_t now)
 			break;
 		while ((client = accept4(fwd->listen_fds[i], NULL, NULL, SOCK_CLOEXEC | SOCK_NONBLOCK)) >= 0) {
 			struct conn *conn;
+			struct conn **grown;
 
 			if (fwd->conn_count >= MAX_CONNS) {
 				close(client);
@@ -312,7 +313,12 @@ static void accept_clients(struct fwd_state *fwd, uint64_t now)
 				free(conn);
 				continue;
 			}
-			fwd->conns = realloc(fwd->conns, sizeof *fwd->conns * (fwd->conn_count + 1));
+			grown = realloc(fwd->conns, sizeof *fwd->conns * (fwd->conn_count + 1));
+			if (!grown) {
+				conn_close(conn);
+				continue;
+			}
+			fwd->conns = grown;
 			fwd->conns[fwd->conn_count++] = conn;
 		}
 		if (errno == EMFILE || errno == ENFILE)
@@ -363,6 +369,10 @@ static void serve(int *listen_fds, int *cell_ports, int count, int init_fd, int 
 		int timeout = fwd.conn_count ? POLL_IDLE_MS : -1;
 		int live, cell_gone;
 
+		if (!set) {
+			usleep(10000);
+			continue;
+		}
 		if (fwd.paused_until_ms > now)
 			timeout = POLL_PAUSED_MS;
 		live = build_pollset(&fwd, cell_fd, now, set);
@@ -395,8 +405,13 @@ int ns_fwd_spawn(juno_cell *cell, int *listen_fds, int *cell_ports, int count)
 	    ns_net_holder(cell->spec->netname, &holder_user, &holder_net) < 0)
 		return -1;
 	pid = fork();
-	if (pid < 0)
+	if (pid < 0) {
+		if (holder_user >= 0) {
+			close(holder_user);
+			close(holder_net);
+		}
 		return -1;
+	}
 	if (pid == 0) {
 		setsid();
 		serve(listen_fds, cell_ports, count, cell->ipidfd, cell->pidfd, holder_user, holder_net);

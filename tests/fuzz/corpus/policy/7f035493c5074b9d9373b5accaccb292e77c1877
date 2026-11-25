@@ -1,0 +1,6 @@
+allow-net=nat
+allow-net =  nat
+allow-net  = nat
+allow-net = nat
+allow-net= nat
+aib

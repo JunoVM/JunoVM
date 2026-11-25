@@ -40,6 +40,7 @@ landlock-ro-opt|/nonexist|landlock
 landlock-rw-opt|/nonexist|landlock
 nesting|allow|nesting
 compat32|yes|compat32
+compat-pids|yes|compat-pids
 user|1000|user
 delegate|yes|delegate
 delegate-max-cells|2|delegate

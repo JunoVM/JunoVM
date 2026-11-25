@@ -1,0 +1,2 @@
+egress-allow = 92.160.8.0/6
+egress-route == :abc

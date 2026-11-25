@@ -575,6 +575,26 @@ static void pivot_into_stage(struct ns_ctx *ctx)
 		STEP("chdir /");
 }
 
+/* The mountpoint of a standard filesystem, created when the rootfs allows it. A chroot-like
+ * rootfs we may not write to has no mountpoint to give: 0 tells the caller to skip that mount
+ * (chroot(1) mounts nothing either) instead of failing the start; anything else is left to
+ * the mount itself, which reports it as it always did. */
+static int mountpoint_ready(int root_fd, const char *rel, int is_file)
+{
+	int fd = ns_open_in(root_fd, rel, is_file);
+	int saved;
+
+	if (fd >= 0) {
+		close(fd);
+		return 1;
+	}
+	saved = errno;
+	if (saved == EACCES || saved == EPERM || saved == EROFS)
+		return 0;
+	errno = saved;
+	return 1;
+}
+
 int ns_build_root(struct ns_ctx *ctx)
 {
 	const juno_spec *spec = ctx->spec;
@@ -609,19 +629,39 @@ int ns_build_root(struct ns_ctx *ctx)
 	if (root_fd < 0)
 		STEP("open new root");
 
-	if (ns_mount_at(root_fd, "proc", "/proc", "proc", MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL, 0, 0) < 0)
+	if (spec->compat_pids) {
+		/* --compat: the host's own view, read-only. The pid namespace is shared, so the
+		 * cell's user namespace does not own it and a fresh procfs could not be mounted
+		 * here anyway; the binds create the mountpoints in a rootfs that allows it. */
+		if (mountpoint_ready(root_fd, "/proc", 0) &&
+		    ns_mount_at(root_fd, "/proc", "/proc", NULL, MS_BIND | MS_REC, NULL, 0, 1) < 0 &&
+		    errno != ENOENT)
+			STEP("bind the host /proc");
+		if (mountpoint_ready(root_fd, "/sys", 0) &&
+		    ns_mount_at(root_fd, "/sys", "/sys", NULL, MS_BIND | MS_REC, NULL, 0, 1) < 0 &&
+		    errno != ENOENT)
+			STEP("bind the host /sys");
+	} else if (mountpoint_ready(root_fd, "/proc", 0) &&
+	    ns_mount_at(root_fd, "proc", "/proc", "proc", MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL, 0, 0) < 0)
 		STEP("mount /proc");
-	if (ns_mount_dev(root_fd, ctx->shmopt) < 0)
+	if (mountpoint_ready(root_fd, "/dev", 0) && ns_mount_dev(root_fd, ctx->shmopt) < 0)
 		STEP("setup /dev");
-	if (ns_mount_at(root_fd, "tmpfs", "/tmp", "tmpfs", MS_NOSUID | MS_NODEV, ctx->tmpopt, 0, 0) < 0)
+	if (mountpoint_ready(root_fd, "/tmp", 0) &&
+	    ns_mount_at(root_fd, "tmpfs", "/tmp", "tmpfs", MS_NOSUID | MS_NODEV, ctx->tmpopt, 0, 0) < 0)
 		STEP("mount /tmp");
-	if (ns_mount_at(root_fd, "tmpfs", "/run", "tmpfs", MS_NOSUID | MS_NODEV, ctx->runopt, 0, 0) < 0)
+	if (mountpoint_ready(root_fd, "/run", 0) &&
+	    ns_mount_at(root_fd, "tmpfs", "/run", "tmpfs", MS_NOSUID | MS_NODEV, ctx->runopt, 0, 0) < 0)
 		STEP("mount /run");
-	if ((spec->init == JUNO_INIT_TINY || spec->nesting) &&
-	    ns_mount_at(root_fd, ctx->initpath, NS_INIT_IN_CELL, NULL, MS_BIND, NULL, 1, 1) < 0)
-		STEP("bind the cell init %s", ctx->initpath);
-	if (ctx->cg == 2 && ns_mount_at(root_fd, "cgroup2", "/sys/fs/cgroup", "cgroup2",
-					MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL, 0, 0) < 0)
+	if (spec->init == JUNO_INIT_TINY || spec->nesting) {
+		if (!mountpoint_ready(root_fd, NS_INIT_IN_CELL, 1))
+			ctx->no_init = 1;	/* nothing in the rootfs will hold the cell init:
+						 * the payload runs directly, like --init none */
+		else if (ns_mount_at(root_fd, ctx->initpath, NS_INIT_IN_CELL, NULL, MS_BIND, NULL, 1, 1) < 0)
+			STEP("bind the cell init %s", ctx->initpath);
+	}
+	if (ctx->cg == 2 && mountpoint_ready(root_fd, "/sys/fs/cgroup", 0) &&
+	    ns_mount_at(root_fd, "cgroup2", "/sys/fs/cgroup", "cgroup2",
+			MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL, 0, 0) < 0)
 		STEP("mount cgroup2 for the delegated subtree");
 
 	if (spec->net == JUNO_NET_NAT && spec->root_kind != JUNO_ROOT_HOST_RO &&
@@ -651,7 +691,9 @@ int ns_build_root(struct ns_ctx *ctx)
 			continue;
 		run_fd = ns_open_in(root_fd, "/run", 0);
 		empty_fd = run_fd < 0 ? -1 : openat(run_fd, MASK_FILE, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0444);
-		if (empty_fd < 0)
+		/* without a /run to hold it the file is only needed by a mask whose target
+		 * exists: mount_masks reports that one when it comes to it */
+		if (empty_fd < 0 && run_fd >= 0)
 			STEP("create the empty mask file");
 		break;
 	}

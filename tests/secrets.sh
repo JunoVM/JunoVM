@@ -69,6 +69,12 @@ r=$?; chk route-client-header-replaced "client Authorization stripped, others ke
 o=$(cx2 curl -s -H 'authorization: lower-forged' -H 'AUTHORIZATION: upper-forged' "$U/case")
 ! echo "$o" | grep -qi 'forged' && echo "$o" | grep -qxF "Authorization: Bearer $SECV"
 r=$?; chk route-strip-is-case-insensitive "any capitalisation of the header is replaced"
+: > "$UPLOG"
+o=$(cx2 curl -s -H 'Authorization: dup-one' -H 'Authorization: dup-two' "$U/dup")
+n=$(grep -c '^Authorization: ' "$UPLOG")
+! echo "$o" | grep -q dup-one && ! echo "$o" | grep -q dup-two && ! grep -q dup-one "$UPLOG" &&
+	[ "$n" = 1 ] && grep -qxF "Authorization: Bearer $SECV" "$UPLOG"
+r=$?; chk route-duplicate-auth-replaced "two client Authorization headers: upstream saw $n Authorization, only the injected one"
 o=$(cx2 curl -s -d 'hello=world' "$U/post")
 echo "$o" | grep -qxF 'POST /v1/post' && echo "$o" | grep -qxF 'body: hello=world'
 r=$?; chk route-post-content-length "POST with Content-Length reaches upstream intact"
@@ -104,11 +110,31 @@ el=$(( ($(date +%s%N) - t0) / 1000000 ))
 [ "$el" -lt 12000 ]; r=$?
 chk route-idle-timeout-closes "a stalled upstream is cut after the idle limit (1.5 s override), not held: ${el} ms, code $o"
 
+# the idle cut must also kill the TLS helper, not just close our side
+JUNO_ROUTE_IDLE_MS=1200 named rt4 -d $ROUTE --secret-source "file:$SD" -- sleep 300
+waitfor 'psl | grep -q "^rt4 .*running"' 10
+t0=$(date +%s%N)
+timeout 30 "$JUNO" exec rt4 -- curl -s -o /dev/null -w '%{http_code}' --max-time 25 "$U/stall" > "$T/idle4.out" 2>&1 &
+c=$!
+waitfor "[ \"\$(pgrep -fc \"s_client.*-\"\"connect 127.0.0.1:$PORT\")\" -ge 1 ]" 8; seen=$?
+wait $c; o=$(cat "$T/idle4.out"); el=$(( ($(date +%s%N) - t0) / 1000000 ))
+waitfor "[ \"\$(pgrep -fc \"s_client.*-\"\"connect 127.0.0.1:$PORT\")\" -eq 0 ]" 8; gone=$?
+[ "$seen" = 0 ] && [ "$gone" = 0 ] && [ "$el" -lt 8000 ]; r=$?
+chk route-idle-kills-tls-helper "stall cut in ${el} ms (code $o): helper seen during the stall=$([ "$seen" = 0 ] && echo yes || echo no), gone after=$([ "$gone" = 0 ] && echo yes || echo no)"
+
 # --- refusals ---------------------------------------------------------------------------------------
 o=$(cx2 curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:3128/route/nope/x")
 [ "$o" = 404 ]; r=$?; chk route-unknown-404 "unknown route name: $o"
 o=$(cx2 curl -s -o /dev/null -w '%{http_code}' --path-as-is "$U/../../etc/passwd")
 [ "$o" = 400 ]; r=$?; chk route-dotdot-400 "a .. segment cannot climb out of the base path: $o"
+o=$(cx2 curl -s -o /dev/null -w '%{http_code}' --path-as-is "$U/x%2f..%2f..%2fetc")
+[ "$o" = 400 ]; r=$?; chk route-encoded-slash-400 "an encoded slash cannot smuggle a .. segment: $o"
+# a bare CR inside a header value would split the rewritten request upstream
+: > "$UPLOG"
+req=$'GET /route/echo/x HTTP/1.1\r\nX-Inject: a\rHost: evil\r\n\r\n'
+o=$(cx2 sh -c 'printf %s "$1" | "$2" nc -w 3 127.0.0.1 3128' sh "$req" "$BB" 2>&1)
+echo "$o" | grep -q '400 Bad Request' && [ ! -s "$UPLOG" ]
+r=$?; chk route-bare-cr-head-400 "a bare CR in a header value is refused before the relay: $(echo "$o" | tr '\n' ' ' | head -c 60)"
 o=$(cx2 curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:3128/other/x")
 [ "$o" = 403 ]; r=$?; chk route-non-route-still-403 "plain GET outside /route/ keeps its 403: $o"
 
@@ -211,5 +237,5 @@ o=$("$JUNO" policy check "$T/noroute.pol" --json --egress-route echo=https://127
 echo "$o" | grep -q '"POLICY_DENIED"'; r=$?; chk policy-route-json-code "--json carries POLICY_DENIED"
 
 kill $SRV 2>/dev/null
-for n in rt rt2 rte; do "$JUNO" stop $n --time 1 >/dev/null 2>&1; done
+for n in rt rt2 rt3 rt4 rte; do "$JUNO" stop $n --time 1 >/dev/null 2>&1; done
 summary secrets.sh

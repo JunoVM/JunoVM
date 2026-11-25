@@ -1,0 +1,3 @@
+workspace = /wsage
+secret-source = file:/s
+compat-pids= yes

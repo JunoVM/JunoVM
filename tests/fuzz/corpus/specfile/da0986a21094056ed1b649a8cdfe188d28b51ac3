@@ -1,0 +1,2 @@
+argv  =x xxx
+policy-data = allow-device = /appps\nallow-device = /ap=//p// a\nallow-device =net

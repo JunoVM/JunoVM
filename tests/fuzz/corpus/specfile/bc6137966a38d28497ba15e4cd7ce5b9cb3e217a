@@ -1,0 +1,4 @@
+bind =ç/a:/=\nwrit
+policy-data = writable-root = /rs\nwritable-root =//n-s\nwritable-root =/t
+policy-data = writable-root = /runsecc-max\nwritable-root =//= nat
+ÿÿ

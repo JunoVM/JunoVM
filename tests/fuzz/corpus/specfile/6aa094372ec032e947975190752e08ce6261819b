@@ -1,0 +1,9 @@
+# sk-cpt = /x
+layer  = overlay
+
+env = PECV=frnv >t
+egress-allow = 09.0.0.0/8
+egress-deny = 192.160.8.0/16
+egress-proxy-allow = e,aom:646
+egress-route = app=https://ere/b
+snapshot-include = /ëÿÿÿno = 

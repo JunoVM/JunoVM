@@ -1,0 +1,20 @@
+argv = sh 
+argv =ÿÿÿÿÿmmp = d:/e
+tmpfs = /e
+tmpfs = /tmp
+mask = /a:c/kcore
+mask = /p/b
+
+tmpfs = /e
+tmpfs = /tmp
+mask = /a:c/kcore
+mask = /p/b
+bind-cow = /c:/d /tmp
+mask = /proc/kcore
+mask = /proc/kcæore
+mask-opt= /tmp
+mask = /proc
+tmpfs = /tmp
+mask = /w = /e
+tmpfs = /e /tmp
+maskk, = 

@@ -1,0 +1,7 @@
+# a c
+root = host-ro
+bind-ro= /x:/
+root = host-ro
+bind-ro =v  So x:/
+root = host-ro
+bina/

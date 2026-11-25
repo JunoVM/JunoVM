@@ -1,0 +1,3 @@
+allow-preset=t
+allow-preset =e
+require-apparmor=jwr

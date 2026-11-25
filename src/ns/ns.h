@@ -20,6 +20,7 @@ struct ns_ctx {
 	int shared, userfd, netfd, ipfd;
 	int tmofd;		/* init reports a timeout here (one byte) */
 	int ttyfd;		/* run -t: the pty master is sent here */
+	int learnfd;		/* --seccomp learn: the cell sends its listener here */
 	int master, slave;
 	char hostname[72];
 	char hosts[200];
@@ -30,6 +31,7 @@ struct ns_ctx {
 	struct ns_egress_rule { uint32_t addr; unsigned char plen, action; } egress_rules[48];
 	int egress_count;
 	int pivoted;
+	int no_init;			/* the rootfs would not hold the cell init: payload runs directly */
 	char *policytxt;		/* nesting cell: the policy its inner starts inherit */
 	char **pin_mnt;			/* per mount: checked canonical path of a rw source, NULL none */
 	unsigned char *dev_ok;		/* per mount: may keep device nodes */
@@ -57,6 +59,8 @@ void ns_die(struct ns_ctx *c, const char *fmt, ...) __attribute__((noreturn));
 int ns_write_idmap(pid_t pid, uid_t uid, gid_t gid);
 int ns_write_idmap_as(pid_t pid, uid_t uid, gid_t gid, uid_t inner_uid, gid_t inner_gid);
 int ns_write_idmap_full(pid_t pid, char *err, size_t elen);
+/* one mutable subuid/subgid line (cut at NULs by the caller); 0 when it gives us a range */
+int juno_subid_line(char *line, const char *user, const char *uid_text, unsigned long *start, unsigned long *count);
 int ns_fork_mapped(int mode, int (*fn)(void *), void *arg, char *err, size_t elen);
 int ns_proxy_spawn(const juno_spec *s, int pidfd, juno_cell *cell);
 void ns_proxy_reply(int fd, const char *status);
@@ -99,9 +103,16 @@ int ns_net_register_path(const char *name, char *out, size_t len);
 int ns_fwd_bind(const juno_spec *spec, int *listen_fds, int *cell_ports, int max);
 int ns_fwd_spawn(juno_cell *cell, int *listen_fds, int *cell_ports, int count);
 
-#define NS_SECCOMP_MAXINS 256
+#define NS_SECCOMP_MAXINS 1024	/* the allowlist program is ~500 instructions */
 int ns_seccomp_build(int profile, int nesting, int compat32, struct sock_filter *out, int *n);
-int ns_seccomp_apply(const juno_spec *s);
+int ns_seccomp_build_file(const long *nrs, int nn, const long *nrs32, int nn32, int nesting,
+	int compat32, struct sock_filter *out, int *n);
+int ns_seccomp_parse(const char *path, long **nrs, int *nn, long **nrs32, int *nn32,
+	char *why, size_t wlen);
+int ns_seccomp_apply(struct ns_ctx *c);
+/* answer one queued notification with CONTINUE; 0 done, -1 none or torn down */
+int ns_seccomp_answer(int listener);
+void ns_seccomp_learn_loop(int listener, const char *outpath);
 int ns_landlock_abi(void);
 int ns_landlock_apply(const juno_spec *s, char *why, size_t wlen);
 

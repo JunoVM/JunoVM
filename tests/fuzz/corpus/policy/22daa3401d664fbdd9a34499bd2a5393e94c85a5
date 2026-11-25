@@ -1,0 +1,5 @@
+writable-root =/wr2
+allow-device =  /
+allow-net = shared
+allow-backend = ns
+r/d

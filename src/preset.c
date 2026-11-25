@@ -24,6 +24,17 @@ static const struct preset_option agent_options[] = {
 
 #define AGENT_MEMORY_LIMIT "2147483648"
 
+/* The contained subshell of "juno sh": the user's own tree and id, session
+ * sockets and network closed; what the shell gets to see is added as options
+ * and bind/mask entries by tools/juno.c, which knows the home and the paths. */
+static const struct preset_option shell_options[] = {
+	{ "root", "host-ro" }, { "net", "none" }, { "seccomp", "default" }, { "nesting", "deny" },
+	{ "init-dumpable", "no" },
+	{ "landlock-rw-opt", "/dev/null" }, { "landlock-rw-opt", "/dev/zero" },
+	{ "landlock-rw-opt", "/dev/full" }, { "landlock-rw-opt", "/dev/random" },
+	{ "landlock-rw-opt", "/dev/urandom" },
+};
+
 int juno_cgroups_usable(void)
 {
 	char base[400], why[256];
@@ -70,6 +81,11 @@ static int apply_service_preset(juno_spec *spec)
 	return juno_spec_set_option(spec, "net", juno_pasta_available(NULL, 0) ? "nat" : "none");
 }
 
+static int apply_shell_preset(juno_spec *spec)
+{
+	return apply_options(spec, shell_options, sizeof shell_options / sizeof *shell_options);
+}
+
 int juno_spec_apply_preset(juno_spec *spec, const char *name)
 {
 	int rc;
@@ -79,8 +95,10 @@ int juno_spec_apply_preset(juno_spec *spec, const char *name)
 		rc = apply_agent_preset(spec);
 	} else if (!strcmp(name, "service")) {
 		rc = apply_service_preset(spec);
+	} else if (!strcmp(name, "host-shell")) {
+		rc = apply_shell_preset(spec);
 	} else {
-		juno_seterr("unknown preset '%s' (agent, service)", name);
+		juno_seterr("unknown preset '%s' (agent, service, host-shell)", name);
 		return -EINVAL;
 	}
 	if (rc)

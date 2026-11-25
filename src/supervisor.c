@@ -1674,11 +1674,15 @@ static int handle_cell_exit(struct supervisor *sup, int wait_status)
 /* Restart the cell when its backoff has elapsed. Returns 1 when giving up. */
 static int restart_cell(struct supervisor *sup)
 {
+	int rc;
+
 	sup->restart_at_ms = 0;
 	sup->restarts++;
-	if (juno_start(sup->spec, &sup->cell)) {
+	rc = juno_start(sup->spec, &sup->cell);
+	if (rc) {
 		sup->cell = NULL;
-		sup->last_exit = EXIT_START_FAILED;
+		/* 126/127 come from a payload that could not be executed, not from juno */
+		sup->last_exit = rc > 0 ? rc : EXIT_START_FAILED;
 		if (sup->restarts >= sup->spec->max_restarts)
 			return 1;
 		sup->restart_at_ms = juno_now_ms() + START_FAILED_RETRY_MS;
@@ -1881,6 +1885,9 @@ static int serve(const juno_spec *spec, const char *name, int detach, int report
 		report_start(report_fd, -ENOMEM, "spec copy failed");
 		return -ENOMEM;
 	}
+	if (sup.spec->seccomp == JUNO_SECCOMP_LEARN)
+		snprintf(sup.spec->learn_out, sizeof sup.spec->learn_out, "%s/seccomp-learned",
+			 sup.data_dir);
 	sup.spec->die_with_parent = true;
 	sup.log_max = sup.spec->log_max ? sup.spec->log_max : LOG_DEFAULT_MAX;
 	if (sup.spec->root_kind == JUNO_ROOT_OVERLAY && !sup.spec->root_path) {
@@ -1975,7 +1982,7 @@ done:
 	if (plock >= 0)
 		close(plock);
 	finish(&sup, rc, report_fd);
-	return rc;
+	return rc;	/* 126/127 mean the payload could not be executed, not that juno failed */
 }
 
 /* Run a named cell under a supervisor: in this process (foreground) or in a detached daemon whose

@@ -1,0 +1,4 @@
+#y
+landlock-ro =555
+landlock-ro =5s
+landlock-ro = /x

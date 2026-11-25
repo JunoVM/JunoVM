@@ -47,6 +47,22 @@ H0="--bind-ro $HELPER:/helper"
 J() { timeout 60 "$JUNO" run "$@"; }
 tr_ifaces() { tail -n +3 | cut -d: -f1 | tr -d ' ' | tr '\n' ' '; }
 
+# --- parser regressions from tests/fuzz: no cell is needed for any of these ---------------------
+# an endless or non-readable source must fail the parse, not load as an empty policy or spec
+printf 'policy = /dev/zero\nroot = host-ro\nargv = true\n' > "$T/fuzz-endless.spec"
+"$JUNO" run --spec "$T/fuzz-endless.spec" --dry-run 2>"$T/fz.err"; rc=$?
+grep -q "fuzz-endless.spec:1: bad value for 'policy'" "$T/fz.err" && [ $rc -ne 0 ]; r=$?
+chk fuzz-endless-policy "endless source behind a spec key fails the parse, bounded read (rc=$rc)"
+"$JUNO" policy check /dev/zero 2>"$T/fz.err"; rc=$?
+grep -q 'line longer than 8388608 bytes' "$T/fz.err" && [ $rc -ne 0 ]; r=$?
+chk fuzz-endless-line "policy from /dev/zero is refused by the line cap: $(head -1 "$T/fz.err")"
+"$JUNO" policy check "$T" 2>"$T/fz.err"; rc=$?
+grep -q 'read error' "$T/fz.err" && [ $rc -ne 0 ]; r=$?
+chk fuzz-dir-policy "a directory as policy is a read error, not an empty policy: $(head -1 "$T/fz.err")"
+"$JUNO" run --spec "$T" --dry-run 2>"$T/fz.err"; rc=$?
+grep -q 'read error' "$T/fz.err" && [ $rc -ne 0 ]; r=$?
+chk fuzz-dir-spec "a directory as spec is a read error, not an empty spec: $(head -1 "$T/fz.err")"
+
 probe=$("$JUNO" probe 2>&1)
 if ! J -- true >/dev/null 2>"$T/pre.err"; then
 	skp all "cells cannot start on this host: $(cat "$T/pre.err")"
@@ -179,6 +195,41 @@ r=$?; chk seccomp-strict-mount "default+CAP_SYS_ADMIN: '$out'; strict: '$out2'"
 out=$(J --seccomp strict -- sh -c 'cat /proc/1/environ >/dev/null 2>&1 && echo readable || echo denied')
 out2=$(J --seccomp strict --init-dumpable yes -- sh -c 'cat /proc/1/environ >/dev/null 2>&1 && echo readable || echo denied')
 [ "$out" = denied ] && [ "$out2" = readable ]; r=$?; chk seccomp-strict-init-nodump "strict: '$out'; strict+dumpable: '$out2'"
+# allowlist: opt-in, only listed syscalls run, everything else ENOSYS
+out=$(J --seccomp allowlist -- sh -c 'echo shell-ok; ls / >/dev/null && echo ls-ok; cat /etc/hostname >/dev/null && echo cat-ok; cp /etc/hostname /tmp/alh && echo cp-ok')
+[ "$out" = "$(printf 'shell-ok\nls-ok\ncat-ok\ncp-ok')" ]; r=$?
+chk seccomp-allowlist-shell "sh, ls, cat, cp under the allowlist: $(echo "$out" | tr '\n' ' ')"
+if command -v python3 >/dev/null 2>&1; then
+	out=$(J --seccomp allowlist -- python3 -c 'print("py-ok", sum(range(100)))')
+	[ "$out" = "py-ok 4950" ]; r=$?; chk seccomp-allowlist-python "python3 under the allowlist: $out"
+else
+	skp seccomp-allowlist-python "python3 not installed"
+fi
+out=$(J $H --seccomp allowlist -- /helper raw 999); out2=$(J $H --seccomp allowlist -- /helper raw 450)
+[ "$out" = "raw 999 Function not implemented" ] && [ "$out2" = "raw 450 Function not implemented" ]
+r=$?; chk seccomp-allowlist-enosys "unlisted numbers: '$out', '$out2'"
+out=$(J $H --seccomp allowlist -- /helper raw 321); out2=$(J $H -- /helper raw 321)
+[ "$out" = "raw 321 Function not implemented" ] && [ "$out2" = "raw 321 Operation not permitted" ]
+r=$?; chk seccomp-allowlist-vs-default "bpf: allowlist '$out', default '$out2'"
+out=$(J $H --seccomp allowlist -- /helper userns)
+[ "$out" = "unshare-user Operation not permitted" ]; r=$?
+chk seccomp-allowlist-userns "denied clone namespace flag as under default: $out"
+# learn: unlisted syscalls run and are recorded; file: adds the recorded names to the allowlist
+out=$(J $H --seccomp learn --name sclearn -- /helper raw 314); learned=$(cat "$JUNO_DATA_DIR/sclearn/seccomp-learned" 2>/dev/null)
+"$JUNO" rm -f sclearn >/dev/null 2>&1
+[ "$out" != "raw 314 Function not implemented" ] && echo "$learned" | grep -qx '314\|sched_getattr'
+r=$?; chk seccomp-learn-records "sched_getattr ran under learn ('$out') and was recorded: $(echo $learned)"
+printf '%s\n' "$learned" > "$T/learned"
+out=$(J $H --seccomp file:"$T/learned" -- /helper raw 314); out2=$(J $H --seccomp file:"$T/learned" -- /helper raw 999)
+[ "$out" != "raw 314 Function not implemented" ] && [ "$out2" = "raw 999 Function not implemented" ]
+r=$?; chk seccomp-file-profile "file: allows the learned call ('$out'), not others ('$out2')"
+out=$(J $H --seccomp learn -- /helper userns)
+[ "$out" = "unshare-user Operation not permitted" ]; r=$?; chk seccomp-learn-keeps-denials "learn keeps the default denials: $out"
+out=$(J $H --seccomp learn -- /helper raw 314 2>&1 >/dev/null)
+echo "$out" | grep -qx '314\|sched_getattr'; r=$?; chk seccomp-learn-anon-stderr "unnamed learn cell prints the list on stderr: $out"
+echo io_uring_setup > "$T/denyname"
+J --seccomp file:"$T/denyname" -- true >/dev/null 2>&1; [ $? -eq 2 ]; r=$?
+chk seccomp-file-refuses-deny "a default-denied name in a file: profile is refused"
 
 # a copied juno uses the juno-init beside it, not a build-tree path
 CD=$(mktemp -d "$T/copy.XXXXXX")
@@ -246,8 +297,8 @@ r=$?; chk start-failure-step "rc=$rc: $(head -c 150 "$T/e.err")"
 J --bind "$T/ro:/x" -- true; rc=$?
 [ $rc -eq 0 ]; r=$?; chk start-ok-control "valid bind starts (rc=$rc)"
 J -- /nonexistent/prog 2>"$T/e.err"; rc=$?
-[ $rc -eq 125 ] && grep -q 'exec /nonexistent/prog' "$T/e.err"
-r=$?; chk start-failure-exec "rc=$rc: $(head -c 150 "$T/e.err")"
+[ $rc -eq 127 ] && grep -q 'exec /nonexistent/prog' "$T/e.err"
+r=$?; chk start-failure-exec "rc=$rc (127, chroot's command not found): $(head -c 150 "$T/e.err")"
 
 # --- named cells -------------------------------------------------------
 RT=$JUNO_RUNTIME_DIR; DT=$JUNO_DATA_DIR
@@ -505,6 +556,10 @@ if [ -x "$ROOT/build/juno_helper32" ] && J --compat32 --bind-ro "$ROOT/build/jun
 	r=$?; chk compat32-i386-denylist "i386 bpf: filtered '$out', unfiltered '$out2'; native-only filter kills an i386 program (rc=$rc, SIGSYS)"
 	out=$(J $H32 --compat32 -- /h32 u); out2=$(J $H32 --compat32 --seccomp off -- /h32 u)
 	[ "$out" = "unshare EPERM" ] && [ "$out2" = "unshare ok" ]; r=$?; chk compat32-i386-nested-userns "i386 unshare(NEWUSER): '$out'; seccomp off: '$out2'"
+	out=$(J $H32 --compat32 --seccomp allowlist -- /h32 p); out2=$(J $H32 --compat32 --seccomp allowlist -- /h32 b)
+	out3=$(J $H32 --compat32 --seccomp allowlist -- /h32 u)
+	[ "$out" = "getpid ok" ] && [ "$out2" = "bpf ENOSYS" ] && [ "$out3" = "unshare EPERM" ]
+	r=$?; chk compat32-i386-allowlist "i386 under allowlist: getpid '$out', bpf '$out2', unshare(NEWUSER) '$out3'"
 	out=$(J $H32 --compat32 --keep-cap sys_admin -- /h32 m); out2=$(J $H32 --compat32 --keep-cap sys_admin --seccomp strict -- /h32 m)
 	[ "$out" != "mount EPERM" ] && [ "$out2" = "mount EPERM" ]; r=$?; chk compat32-i386-strict-mount "i386 mount: default '$out', strict '$out2'"
 	printf 'root = host-ro\ncompat32 = yes\nargv = /h32 b\nbind-ro = %s/build/juno_helper32:/h32\n' "$ROOT" > "$T/c32.spec"
@@ -763,6 +818,14 @@ o1=$(px connectproxy "127.0.0.1:$PD"); o2=$(px connectproxy evil.example:443); o
 o4=$(px connectproxy wild.test:443); o5=$(px connectproxy evilwild.test:443); o6=$(px connectproxy a.b.wild.test:443)
 echo "$o1" | grep -q 'status 403' && echo "$o2" | grep -q 'status 403' && echo "$o3" | grep -q 'status 403' && echo "$o4" | grep -q 'status 403' && echo "$o5" | grep -q 'status 403' && ! echo "$o6" | grep -q 'status 403'
 r=$?; chk proxy-denies-everything-else "other port [$o1], other host [$o2], unlisted IP literal [$o3], wildcard base domain [$o4], suffix lookalike [$o5]; wildcard subdomain passes the policy [$o6]"
+o1=$(px connectproxy "localhost.:$PA")
+o2=$(px connectproxy "[::1]:$PA")
+o3=$(px connectproxy "127.0.0.1:+$PA")
+o4=$(px connectproxy "127.0.0.1:0")
+o5=$(px connectproxy "wild.test.:443")
+o6=$(px connectproxy "a.b.wild.test.:443")
+echo "$o1" | grep -q 'status 200' && echo "$o2" | grep -q 'status 400' && echo "$o3" | grep -q 'status 400' && echo "$o4" | grep -q 'status 400' && echo "$o5" | grep -q 'status 403' && ! echo "$o6" | grep -q 'status 403'
+r=$?; chk proxy-host-normalisation "trailing dot [$o1]; IPv6 literal [$o2]; '+port' [$o3]; port 0 [$o4]; wildcard bare name with a dot [$o5]; dotted wildcard subdomain not denied [$o6]"
 g=$(px rawproxy get); j=$(px rawproxy junk); nb=$(px rawproxy nullbyte); bg=$(px rawproxy big); ht=$(px rawproxy hugetarget)
 echo "$g" | grep -q 'status 403' && echo "$j" | grep -q 'status 400' && echo "$bg" | grep -q 'status 431' && echo "$ht" | grep -q 'status 400' && echo "$nb" | grep -qE 'status (400|closed)'
 r=$?; chk proxy-rejects-bad-requests "GET http:// [$g]; junk [$j]; NUL in the request line [$nb]; 40 KB without a terminator [$bg]; 2 KB target [$ht]"

@@ -1,0 +1,4 @@
+qemu.image = /enp : /b
+snapshot-include = /ÿÿ/b
+snapshot-include = /z_b
+snapshot-include = /mask

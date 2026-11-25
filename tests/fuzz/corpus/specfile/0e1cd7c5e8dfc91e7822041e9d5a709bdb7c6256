@@ -1,0 +1,9 @@
+# a
+env =g = allow
+compat32 = yes
+landlock-ro =5555=g =alw
+compat32 = yes
+landlock-ro =5555low
+compat32 = yes
+compat32 = yes
+lme = sAR'

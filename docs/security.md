@@ -10,7 +10,7 @@ junovm gives a payload a different view of the system and takes away what it doe
 5. **Capabilities.** The bounding, ambient, effective, permitted and inheritable sets are cleared, except `--keep-cap`. The same code path runs for `run`, `--init none`, `--user` and `exec` (tested).
 6. **no_new_privs.** Set on every path.
 7. **Landlock** when rules are given (the agent preset does).
-8. **seccomp** deny-list: kexec, module loading, bpf, perf_event_open, keyrings, userfaultfd, open_by_handle_at, swap, reboot, clock setting, ioperm/iopl, acct, quotactl, and nested user namespaces (`clone`/`unshare` with CLONE_NEWUSER, `clone3` answered with ENOSYS) unless `--nesting`. `strict` adds mount-family, ptrace, process_vm, setns, chroot, hostname calls. 32-bit programs are killed unless `--compat32`.
+8. **seccomp** deny-list: kexec, module loading, bpf, perf_event_open, keyrings, userfaultfd, open_by_handle_at, swap, reboot, clock setting, ioperm/iopl, acct, quotactl, and nested user namespaces (`clone`/`unshare` with CLONE_NEWUSER, `clone3` answered with ENOSYS) unless `--nesting`. `strict` adds mount-family, ptrace, process_vm, setns, chroot, hostname calls. `allowlist` (opt-in) runs only an explicit list and answers everything else `ENOSYS`, keeping the argument checks above. 32-bit programs are killed unless `--compat32`.
 9. **Limits:** rlimits always; cgroup v2 `memory`/`pids`/`cpu` only with a delegated cgroup (`juno probe`).
 10. **AppArmor** (optional, only when the spec names a profile): the switch is made just before execve, and the profile then binds the cell init and everything it forks (see below).
 Fds: only 0-2 and explicitly passed fds survive into the payload (tested for run, exec, detached, nat, shared).
@@ -76,7 +76,7 @@ Nesting is off by default because user-namespace creation exposes more kernel co
 Binds expose exactly their source; `--bind` is read-write for the payload (as your uid).
 
 ## What is not protected (honest limits)
-- The shared kernel: seccomp is a deny-list, not an allow-list; many subsystems remain reachable (the default filter does deny io_uring, kcmp, the NUMA calls, `personality` other than 0, and the other entries listed in `docs/spec.md`). Use `--seccomp strict` and Landlock for less trusted code; use a VM for hostile code.
+- The shared kernel: seccomp is a deny-list, not an allow-list; many subsystems remain reachable (the default filter does deny io_uring, kcmp, the NUMA calls, `personality` other than 0, and the other entries listed in `docs/spec.md`). `--seccomp allowlist` inverts that (an explicit list, everything else `ENOSYS`, spec.md); also use `--seccomp strict` and Landlock for less trusted code, and a VM for hostile code.
 - The default profile still allows the `mount`/`umount` family in the cell's own namespaces, including `sysfs` and `fuse`.
 - `ptrace`, `process_vm_*` and `setns` are also allowed by default; they are gated by capabilities in the initial user namespace, and `--seccomp strict` denies them.
 - `--keep-cap sys_admin` lets the payload remount `--bind-ro` mounts writable (the binds belong to the cell's own mount namespace). The CLI prints a warning; do not combine it with binds you need read-only.

@@ -10,7 +10,7 @@ OBJS    := $(SRCS:%.c=build/%.o)
 
 all: build/libjuno.a build/juno build/juno-init build/api_test build/json_fuzz build/juno_helper build/juno_helper32
 
-build/%.o: %.c src/internal.h src/json.h src/ns/ns.h include/juno.h
+build/%.o: %.c src/internal.h src/json.h src/ns/ns.h include/juno.h src/ns/sc_names.inc
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
 
@@ -43,7 +43,7 @@ test: all
 	@export JUNO_TEST_TMP=$$(mktemp -d /tmp/juno-make.XXXXXX); rc=0; \
 	bash tests/run.sh || rc=1; ./build/json_fuzz || rc=1; ./build/api_test || rc=1; bash tests/cgroup.sh || rc=1; \
 	bash tests/trial_agent.sh || rc=1; bash tests/trial_mail.sh || rc=1; bash tests/install_test.sh || rc=1; \
-	bash tests/adversarial.sh || rc=1; bash tests/events.sh || rc=1; bash tests/policy.sh || rc=1; bash tests/mask.sh || rc=1; bash tests/secrets.sh || rc=1; bash tests/snapshot.sh || rc=1; bash tests/cow.sh || rc=1; bash tests/delegate.sh || rc=1; bash tests/disk.sh || rc=1; bash tests/qemu_dryrun.sh || rc=1; bash tests/backends.sh || rc=1; bash tests/apparmor.sh || rc=1; $(MAKE) -s test-go || rc=1; \
+	bash tests/adversarial.sh || rc=1; bash tests/events.sh || rc=1; bash tests/policy.sh || rc=1; bash tests/mask.sh || rc=1; bash tests/secrets.sh || rc=1; bash tests/snapshot.sh || rc=1; bash tests/cow.sh || rc=1; bash tests/sh.sh || rc=1; bash tests/delegate.sh || rc=1; bash tests/disk.sh || rc=1; bash tests/qemu_dryrun.sh || rc=1; bash tests/backends.sh || rc=1; bash tests/apparmor.sh || rc=1; $(MAKE) -s test-go || rc=1; \
 	$(MAKE) -s check-tmp || rc=1; exit $$rc
 
 # Go client tests (stdlib only); JUNO_BIN picks the juno binary under test. SKIP without a go toolchain.
@@ -139,6 +139,42 @@ uninstall:
 		$(DESTDIR)$(PREFIX)/lib/pkgconfig/juno.pc
 
 clean:
-	rm -rf build build-asan
+	rm -rf build build-asan build-fuzz build-fuzz-*
 
-.PHONY: all test test-qemu test-go test-adversarial test-cgroup test-asan check-tmp install uninstall clean
+# --- libFuzzer harnesses (clang only; never built by the default target) ---
+# default: the three sanitizers; FUZZ_SAN=undefined where RLIMIT_AS is too small for ASan's
+# shadow (separate object dir, so differently-instrumented objects never link together)
+comma     := ,
+FUZZ_SAN  ?= address,undefined
+FUZZ_DIR  := build-fuzz$(if $(findstring address,$(FUZZ_SAN)),,-$(subst $(comma),_,$(FUZZ_SAN)))
+FUZZ_CC   ?= clang
+FUZZ_CFLAGS := -std=c11 -D_GNU_SOURCE -O1 -g -Wall -Wextra -Werror -Iinclude \
+               -fsanitize=fuzzer,$(FUZZ_SAN) -fno-sanitize-recover=undefined -fno-omit-frame-pointer
+FUZZ_OBJS := $(SRCS:%.c=$(FUZZ_DIR)/%.o)
+FUZZ_NAMES := ctl specfile policy idmap
+FUZZ_BIN  := $(FUZZ_NAMES:%=$(FUZZ_DIR)/fuzz_%)
+FUZZ_SECONDS ?= 60
+
+$(FUZZ_DIR)/%.o: %.c src/internal.h src/json.h src/ns/ns.h include/juno.h
+	@mkdir -p $(dir $@)
+	$(FUZZ_CC) $(FUZZ_CFLAGS) -c $< -o $@
+
+$(FUZZ_DIR)/libjuno.a: $(FUZZ_OBJS)
+	ar rcs $@ $^
+
+$(FUZZ_DIR)/fuzz_%: tests/fuzz/fuzz_%.c $(FUZZ_DIR)/libjuno.a
+	$(FUZZ_CC) $(FUZZ_CFLAGS) $< $(FUZZ_DIR)/libjuno.a -o $@
+
+fuzz: $(FUZZ_BIN)
+
+# run each harness for FUZZ_SECONDS from its seed corpus (read-only; new inputs go to $(FUZZ_DIR)/work-NAME); crashes land in $(FUZZ_DIR)/artifacts
+fuzz-run: fuzz
+	@mkdir -p $(FUZZ_DIR)/artifacts
+	@rc=0; for n in $(FUZZ_NAMES); do \
+		echo "== fuzz_$$n ($(FUZZ_SECONDS)s)"; \
+		mkdir -p $(FUZZ_DIR)/work-$$n; \
+		./$(FUZZ_DIR)/fuzz_$$n -max_total_time=$(FUZZ_SECONDS) -max_len=4096 \
+			-artifact_prefix=$(FUZZ_DIR)/artifacts/ $(FUZZ_DIR)/work-$$n tests/fuzz/corpus/$$n || rc=1; \
+	done; exit $$rc
+
+.PHONY: all test test-qemu test-go test-adversarial test-cgroup test-asan check-tmp install uninstall clean fuzz fuzz-run

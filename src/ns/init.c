@@ -101,7 +101,9 @@ int ns_run(struct ns_ctx *ctx)
 	int nodump;
 	pid_t payload;
 
-	if (ctx->spec->init == JUNO_INIT_NONE)
+	/* no_init: a rootfs we may not write to has nowhere to bind the init, so the payload
+	 * takes its place and its status is the cell's (the exec report still yields 126/127) */
+	if (ctx->spec->init == JUNO_INIT_NONE || ctx->no_init)
 		ns_exec_payload(ctx);
 
 	sigfillset(&all_signals);

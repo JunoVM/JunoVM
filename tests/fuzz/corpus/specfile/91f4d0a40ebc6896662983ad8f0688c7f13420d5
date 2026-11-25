@@ -1,0 +1,3 @@
+workspace = + yes
+parent=shm-s.sockqemu.myes
+parent= 248.:0

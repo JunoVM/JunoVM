@@ -1,0 +1,3 @@
+net = nat
+egress-proxy-allow = pm:645
+egress-route = dip=https://eres........e

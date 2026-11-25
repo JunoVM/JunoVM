@@ -1,0 +1,3 @@
+bind =/c:/b-s =0
+policy-data = writable-root = /a 050
+policy-data = max-pids = 100

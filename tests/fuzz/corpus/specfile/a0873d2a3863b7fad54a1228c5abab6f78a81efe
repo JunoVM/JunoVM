@@ -1,0 +1,11 @@
+bind = /a:/b
+bind-cow = /c:/d*a:/b
+bind-cow = /c:/d/b
+bind-cow = /c:/d*/¿b
+bind-cow = /c:/¿¿¿¿¿¿¿¿¿b
+bind-cow = /c:/
+bind-cow = /c:/d*/e
+tmpfs = /t¿b
+bind-cow = /c:/b
+bind-cow = /c:/e
+tt =/ 

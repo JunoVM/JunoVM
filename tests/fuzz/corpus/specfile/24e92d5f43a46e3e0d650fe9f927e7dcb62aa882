@@ -1,0 +1,4 @@
+net = nat
+egress-allow = 10.1.0.0/8
+egress-deny = 193.168.0.0/16
+eee

@@ -1,0 +1,4 @@
+net = nat
+egress-route = pp=https://e1
+egress-route = app=https://eom:43
+:a

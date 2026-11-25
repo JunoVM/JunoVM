@@ -68,11 +68,18 @@ void ns_die(struct ns_ctx *ctx, const char *fmt, ...)
 	struct ns_err msg;
 	va_list ap;
 	ssize_t written;
+	int code = 127;	/* a failed start is the shell's "command not found" */
 
 	msg.err = errno;
 	va_start(ap, fmt);
 	ns_vfmt(msg.step, sizeof msg.step, fmt, ap);
 	va_end(ap);
+
+	/* chroot semantics: ENOENT means 127, EACCES/EPERM 126; juno's own failures stay 125 */
+	if (!strncmp(msg.step, "exec ", 5)) {
+		if (msg.err != ENOENT && msg.err != ENOTDIR)
+			code = 126;
+	}
 
 	written = write(ctx->errfd, &msg, sizeof msg.err + strlen(msg.step) + 1);
 	(void)written;
@@ -82,7 +89,7 @@ void ns_die(struct ns_ctx *ctx, const char *fmt, ...)
 		umount2(ctx->stage, MNT_DETACH);
 		rmdir(ctx->stage);
 	}
-	_exit(127);
+	_exit(code);
 }
 
 int ns_send_fd(int sock, int fd)

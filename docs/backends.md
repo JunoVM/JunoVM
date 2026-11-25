@@ -23,7 +23,7 @@ Namespaced keys, accepted as spec keys and `--key` options: `qemu.arch` (`x86_64
 | `net = none` | neutral | yes | no NIC |
 | `net = nat`, `publish` | neutral | pasta | user-mode network, `hostfwd`; publish needs nat |
 | `seccomp = default / off` | ns-only | filter | ignored (caveat: the VM is the boundary) |
-| `seccomp = strict` | ns-only | yes | rejected |
+| `seccomp = strict / allowlist` | ns-only | yes | rejected |
 | `landlock-*`, `keep-cap`, `idmap = full`, `user`, `compat32`, `nesting`, `init = none` | ns-only | yes | rejected |
 | `pass_fd` (library) | ns-only | yes | rejected: fds cannot cross a VM |
 | `mask`, `root = overlay`, `layer`, `snapshot-include` | ns-only | yes | rejected |

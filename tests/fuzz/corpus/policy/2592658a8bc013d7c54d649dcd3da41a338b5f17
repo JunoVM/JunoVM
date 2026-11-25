@@ -1,0 +1,32 @@
+max-mem = 1m
+#
+max-mem =1m
+#0m = 1G
+max-mem =1m
+#0Gmm = 1G
+max-mem=1m
+# x 1G
+max-mem=1m
+#- 
+max-mem =0m
+#4G
+max-mem =1m
+##
+# 1G
+max-mem =1m
+# 1G
+max-mem =1m
+###1G
+max-mem =1m
+## 1G
+max-mem =1m
+#
+max-mem =1m
+#G=-
+max-mem=1m
+#m= 1G
+max-mem =1m
+# 1G
+max-mem =1m
+#x \==1m
+max-mem=2m-mem

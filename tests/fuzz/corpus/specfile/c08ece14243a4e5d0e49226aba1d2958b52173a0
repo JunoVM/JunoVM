@@ -1,0 +1,8 @@
+net = nat
+egress-allow = 10.0.08.0/16
+
+egress-allow = 10.0.08.0/16
+egress-allow = 10.0.08.0/16
+
+egress-allow = 10.0.0.0/16
+eess

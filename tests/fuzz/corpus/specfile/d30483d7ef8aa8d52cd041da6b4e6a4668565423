@@ -1,0 +1,4 @@
+argv  = »d@t
+policy-data = writable-root = /t-s\nwritable-root =/-s\nwritable-root =/r\nwritable-root =//
+policy-data = max-cells=050
+pol= /rutr = 

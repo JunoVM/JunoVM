@@ -32,7 +32,10 @@ enum {
 	JUNO_LIMIT_DISK,	/* bytes; soft cap on a named cell's uppers, checked by its supervisor */
 	JUNO_LIMIT_MAX
 };
-enum { JUNO_SECCOMP_DEFAULT = 0, JUNO_SECCOMP_STRICT, JUNO_SECCOMP_OFF };
+enum {
+	JUNO_SECCOMP_DEFAULT = 0, JUNO_SECCOMP_STRICT, JUNO_SECCOMP_OFF, JUNO_SECCOMP_ALLOWLIST,
+	JUNO_SECCOMP_LEARN, JUNO_SECCOMP_FILE
+};
 enum { JUNO_INIT_TINY = 0, JUNO_INIT_NONE };
 #define JUNO_LL_READ  0x1u
 #define JUNO_LL_WRITE 0x2u
@@ -50,6 +53,8 @@ int        juno_spec_add_mount(juno_spec *, int kind, const char *src,
 int        juno_spec_add_cow(juno_spec *, const char *lower, const char *dst, const char *upper);
 /* Hides a path: a directory shows an empty read-only tmpfs, a file an empty read-only file. */
 int        juno_spec_add_mask(juno_spec *, const char *path, unsigned flags);
+void       juno_spec_clear_masks(juno_spec *);
+void       juno_spec_uncow(juno_spec *);
 /* Attach a policy file; a policy already attached is tightened (intersected), never widened. */
 int        juno_spec_set_policy(juno_spec *, const char *file);
 /* 0 when the spec passes its policy (spec, JUNO_POLICY, the inherited in-cell policy), else
@@ -57,9 +62,12 @@ int        juno_spec_set_policy(juno_spec *, const char *file);
 int        juno_spec_check_policy(const juno_spec *, char *key, size_t keylen);
 int        juno_spec_set_net(juno_spec *, int mode, const char *name);
 int        juno_spec_set_limit(juno_spec *, int which, uint64_t value);
+void       juno_spec_clear_limits(juno_spec *);
 int        juno_spec_set_seccomp(juno_spec *, int profile);
 int        juno_spec_keep_cap(juno_spec *, int cap);
+void       juno_spec_clear_keepcaps(juno_spec *);
 int        juno_spec_add_landlock(juno_spec *, const char *path, unsigned access);
+void       juno_spec_clear_landlock(juno_spec *);
 int        juno_spec_set_argv(juno_spec *, char *const argv[]);
 int        juno_spec_set_env(juno_spec *, const char *name, const char *value);
 int        juno_spec_set_cwd(juno_spec *, const char *path);
@@ -73,15 +81,23 @@ int        juno_spec_pass_fd(juno_spec *, int host_fd, int cell_fd);
 int        juno_spec_set_init(juno_spec *, int mode);
 int        juno_spec_set_nesting(juno_spec *, int allow);
 int        juno_spec_set_init_dumpable(juno_spec *, int dumpable);
+void       juno_spec_clear_init_dumpable(juno_spec *);
 int        juno_spec_set_compat32(juno_spec *, int allow);	/* x86_64 only */
 int        juno_spec_set_idmap_full(juno_spec *, int full);	/* cell ids 1.. map to the caller's subuid range */
 int        juno_spec_set_user(juno_spec *, int uid, int gid);	/* gid < 0: same as uid */
+void       juno_spec_clear_user(juno_spec *);
 int        juno_spec_apply_preset(juno_spec *, const char *name);	/* "agent", "service" */
 int        juno_spec_set_tty(juno_spec *, int on);		/* give the payload a pty (run -t) */
 int        juno_spec_add_publish(juno_spec *, const char *hostport_cellport);
 int        juno_spec_set_restart(juno_spec *, int policy, int max_restarts);
 /* Same keys as the CLI options and the text spec ("bind", "mem", "argv", ...). */
 int        juno_spec_set_option(juno_spec *, const char *key, const char *value);
+/* Readers for the fields the CLI sugar of "juno sh" has to leave alone when they were set: */
+const char *juno_spec_cwd(const juno_spec *);
+const char *juno_spec_hostname(const juno_spec *);
+int        juno_spec_net(const juno_spec *);
+/* The i-th environment entry ("K=V"), NULL past the end. */
+const char *juno_spec_env_at(const juno_spec *, int i);
 int        juno_spec_load(const char *path, juno_spec **out);
 int        juno_spec_save(const juno_spec *, const char *path);
 

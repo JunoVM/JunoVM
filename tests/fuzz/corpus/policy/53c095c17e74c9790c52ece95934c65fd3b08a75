@@ -1,0 +1,33 @@
+writable-root = /w-mem
+allow-backend = ns
+writable-root =/boeshared
+allow-backend = ns
+writable-root = / /=/ /oe/ hared
+allow-backend = ns
+writable-root=/ /h shared
+allow-backend = ns
+writable-root = / /=ed
+allow-backend = ns
+writable-root = / /= /h/= hared
+allow-backend = ns
+writable-root = / /=/ /ÿÿd//h/ // / /=/ -hared
+allow-backend = ns
+writable-root = /// / /boe-/ /=/ /h shared
+allow-backend = ns
+writable-root = / /=/ /h/ // /=ed
+allow-backend = ns
+writable-root = // // /kle/e]
+allow-backend = ns
+writable-root = /=/ d
+allow-backend = ns
+writable-root = / /=///&=/ /hared
+allow-backend = ns
+writable-root = / /=/ ablerh
+allow-backend = ns
+writable-root = / /=/ /h/ /=/ /h hsar
+allow-backend = ns
+writable-root = /  =  /h/ =/ /h/ / ÿÿÿÿhar&d
+allow-backend = ns
+writable-root = / /=/ /h/ // /=/ //d
+allow-backend = ns
+writable-root/

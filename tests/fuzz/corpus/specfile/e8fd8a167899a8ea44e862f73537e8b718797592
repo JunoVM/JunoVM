@@ -1,0 +1,5 @@
+apparmor=fooain
+apparmor = oom
+apparmor = foo
+preset = agent
+

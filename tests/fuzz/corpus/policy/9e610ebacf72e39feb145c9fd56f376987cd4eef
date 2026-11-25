@@ -1,0 +1,5 @@
+allow-preset =ae
+require-apparmor = e
+require-apparmor =¹¹
+require-apparmor = qr
+require-apparmor= t

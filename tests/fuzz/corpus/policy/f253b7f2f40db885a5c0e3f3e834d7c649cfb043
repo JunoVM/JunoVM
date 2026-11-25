@@ -1,0 +1,4 @@
+writable-root =//
+allow-device = /
+allow-device =/
+allow-device=/

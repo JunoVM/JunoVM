@@ -1,0 +1,33 @@
+
+allow-device = //
+allow-device =/e/
+allow-device= /
+allow-device = /
+allow-device =/
+allow-device =/
+allow-device=/
+allow-device = /
+allow-device = //
+allow-device =/
+allow-device =  /d/
+allow-device= //
+allow-device =/dd/
+allow-device =/
+allow-device = /
+allow-device = /
+allow-device=/
+allow-device =//
+allow-device = /
+allow-device = //
+allow-device =/
+allow-device = / =/
+allow-device =/
+allow-device = /
+allow-device = /
+allow-device =/
+allow-device =//
+allow-device = /
+allow-device = //
+allow-device =/
+allow-device =/
+allow-device =w

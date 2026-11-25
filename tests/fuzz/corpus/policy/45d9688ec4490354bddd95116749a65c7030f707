@@ -1,0 +1,441 @@
+#
+#/ /hs
+require-backend = qemu
+#
+#ÿÿÿÿÿÿs
+require-backend = qemu
+#
+#
+##šššššš@
+require-backend = qemu
+#
+#
+##
+#
+#
+#
+#
+#
+#
+#
+#
+#
+#
+#
+#ššššššššššš ns
+require-backend = qemu
+#
+#ÿÿÿÿÿÿÿÿÿÿÿÿÿÿ#
+#
+#
+#
+#max-mem#
+#
+#
+#
+#
+#w-backe
+#
+##ššššššš
+require-backend = qemu
+#
+#
+##
+#
+#
+#
+#
+#
+#root = /wéÿÿÿlow-device = /x-memeg22
+egress-route = mt
+allow-preset = ser
+writable-root= /h
+allow-net = shared
+allow-backend = ns
+writable-root = / /=/ / / /= ser
+writable-root= /h
+allow-net = shared
+allow-backend = ns
+writable-root = / /=/ /-root=/. /ÿ/ / / /boe-/ /=/ /h shared
+allow-backend = ns
+writable-root = / /=/ /h/ / // / /kle/ / ÿÿÿÿ/h/ // / /=/ /h/ /  / / /boe-/ /=/ /h shared
+allow-backend = ns
+writable-root = / /=/ /h/ /Ó$// /=/ /h/ / / /boe-/ /=/ /h shared
+allow-backend = ns
+writable-root=/ /h shared
+allow-backend = ns
+writable-root = / =/ /h shared
+allow-backend = ns
+writable-root = / /=qemu/ /h/ / // / /kle/red
+allow-backend = ns
+writable-root = / /=/ /h/ / // / /kle/ / ÿÿÿÿ/h/ // / /=/ / /b / / /boe-/ /=/ /h sh 1ared
+allow-backend = ns
+writable-root = / /=/ /h/ /$// /=/ /h/ / / /boe-/ /=/ /h shared
+allow-backend = ns
+writable-root=/ /h sitable-root = / /=qemu/ /h/ / // / /kle/red
+allow-backend = ns
+writable-root = / /=/ /h/ / // / /kle/ / ÿÿÿÿ// ÿÿÿÿÿÿÿÿÿckend = ns
+require-backend = qemu
+#
+#ÿÿÿÿÿÿÿ#
+#
+#
+#w-bas
+require-backend = qemu
+#
+#ÿÿÿÿÿÿÿÿÿs
+require-backend = qemu
+#
+#
+##šššššš@
+require-backend = qemu
+#
+#ÿÿÿÿÿÿÿÿÿÿÿÿÿÿ#
+#
+#
+#
+#max-mem#
+#
+#
+#
+#
+#w-backend = ns
+require-backend = qemu
+#
+#ÿÿÿÿÿÿÿ#
+#
+#ritable-root = / /=/ /-root=/. /ÿ/ / / /boe-/ /=/ /h shared
+allow-backend = ns
+writable-root = / /=/ /h/ / // / /kle/ / ÿÿÿÿ/h/ // / /=/ /h/ /  / / /boe-/ /=/ /h shared
+allow-backend = ns
+writable-root = / /=/ /h/ /Ó$// /=/ /h/ / / /boe-/ /=/ /h shared
+allow-backend = ns
+writable-root=/ /h shared
+allow-backend = ns
+writable-root = / /=/ /h/ / // /=/ /h/   ///boe-/ /=/ /h shared
+allow-backend = ns
+writable-root = / /=/ /h /”=\xee\xee\xee // / /kle/ =/h/ e- / -/ /h/ / / /boe-/ /=/ /h shared
+allow-backend = ns
+writable-root = / /=/ /h/ / // /=/ /h/ / / /boe-/ /=/ /h shared
+allow-backend = ns
+writable-root = / /=qemu/ /h/ / // / /kle/red
+allow-backend = ns
+writable-root = / /=/ /h/ / // / /kle/ / ÿÿÿÿ/h/ // / /=/ / /b / / /boe-/ /=/ /h sh 3ared
+allow-backend = ns
+writable-root = / /=/ /h/ /$// /=/ /h/ / / /boe-/ /=/ /h shared
+allow-backend = ns
+writable-root=/ /h shared
+allow-backend = ns
+writable-root = / /=/ /h/ / // /=/ /h/ / / /boe-/ /=/ /h shared
+allow-backend = ns
+writable-root = / /=/ /h / //kle/ / ÿÿ/©/le”- / -//=/ /h/ /r/ / /h// /h// / /=/ /h/ / / /boe-/ /=/ /h shared
+allow-backend = ns
+writable-root = / /=/ /h/ / // /  / /=/ /hared
+allow-backend = ns
+writable-root = / /=/ able-root=/. /h/ e- /\ -/ /h/ / / /boe-/ /=/ /h shared
+allow-backend = ns
+writable-root = / /=/ /h/ / // /=/ /h/ / / /boe-/ /=/ /h shared
+allow-backend = ns
+writable-root = / /=/ /h/ / // / /kle/red
+allow-backend = ns
+writable-root = / /=/ /h/ / // / /kle/ / ÿÿÿÿ/h/ // / /=/ /h/ / / /b / / Œboe-/ /=/ /h shared
+allow-backend = ns
+writable-root = / /=/ /h/ / / / / /=/ /h/ shared
+allow-backend = ns
+writable-root=/ /h shared
+allow-backend = ns
+writable-root = / /kle/h/ / / /boe-/ /=/ /h shared
+allow-backend = ns
+writable-root = / /=/ /h/ / // /=/ /h/ /  /h#
+#
+#
+#w-bas
+require-backend = qemu
+#
+#ÿÿÿÿÿÿÿÿÿs
+require-backend = qemu
+#
+#
+##šššššš@
+require-backend = qemu
+#
+#
+##
+#
+#
+#
+#
+#
+#
+#
+#
+#
+#
+#
+#ššššššššššem#
+#
+#
+#
+#
+#w-backend = ns
+require-backend = qemu
+#
+#ÿÿÿÿÿÿÿ# /ÿ/ / / /boe-/ /=/ /h shared
+allow-backend = ns
+writable-root = / /=/ /h/ / // / /kle/ / ÿÿÿÿ/h/ // / /=/ /h/ /  / / /boe-/ /=/ /h shared
+allow-backend  =ns
+writable-root = / /=/ /h/ /Ó$// /=/ /h/ / / /boe-/ /=/ /h shared
+allow-backend = ns
+writable-root=/ /h shared
+allow-backend = ns
+writable-root = / =/ /h shared
+allow-backend = ns
+writable-root = / /=qemu/ /h/ / // / /kle/red
+allow-backend = ns
+writable-root = / /=/ /h/ / // / /kle/ / ÿÿÿÿ/h/ // / /=/ / /b / / /boe-/ /=/ /h sh 1ared
+allow-backend = ns
+writable-root = / /=/ /h/ /$// /=/ /h/ / / /boe-/ /=/ /h shared
+allow-backend = ns
+writable-root=/ /h shared
+allow-backend = ns
+writable-root = / /=/ /h/ / // /=/ /h/ / / /boe-/ /=/ /h shared
+allow-backend = ns
+writable-root = / /=/ /h / // / /kle/ / ÿÿ/©/le”- / -//=/ /h/ /r/ / /h// /h// / /=/ /h/ / / /boe-/ /=/ /h shared
+allow-backend = ns
+writable-root = / /=/ /h/ / // /  / /=/ /hared
+allow-backend = ns
+writable-root = / /=/ able-root=/. /h/ e- / -/ /h/ / / /boe-/ /=/ /h shared
+allow-backend = ns
+writable-root = / /=/ /h/ / // /=/ /h/ / / /boe-/ /=/ /h shared
+allow-backend = ns
+writable-root = / /=/ /h/ / // / /kle/red
+allow-backend = ns
+writable-root = / /=/ /h/ / // / /kle/ / ÿÿÿÿ/h/ // / /=/ /h/ / / /b / / Œboe-/ /=/ /h shared
+allow-backend = ns
+writable-root = / /=/ /h/ / / / / /=/ /h/ shared
+allow-backend = ns
+writable-root=/ /h shared
+allow-backend = ns
+writable-root = / /kle/ / ÿÿÿÿ/h/ // / /=/ /h/ e- / -/ /h/ / / /boe-/ /</ /h shared
+allow-backend = ns
+writable-root = / /=/ /h/ / // /=/ /h/ /  /h/ e- / -/ /h/ / / /boe-/ /=/ /h shared
+allow-backend = ns
+writable-root = / /=/ /h/ / // /=/ /h/ / / /boe-/ /=/ /h shared
+allow-backend = ns
+writable-root = / /=/ /h/ / // / /kle/ed
+allow-backend = ns
+writable-root = / /=/ /h/ / //.d#
+#
+#
+#m`x-mem#
+#
+#
+#
+#
+#w-backend = ns/h/ // / /=/ /h/  / /=/ /h/ /Ó$// /=/ /h/ / / /boe-/ /=/ /h shared
+allow-backend = ns
+writable-root=/ /h shared
+allow-backend = ns
+writable-root = / /=/ /h/ / // /=/ myapp/h/   ///boe-/ /=/ /h shared
+allow-backend = ns
+writable-root = / /=/ /h /”=\xee\xee\xee // / /kle/ =/h/ e- / -/ /h/ / / /boe-/ /=/ /h shared
+allow-backend = ns
+writable-root = / /=/ /h/ / // /=/ /h/ / / /boe-/ /=/ /h shared
+allow-backend = ns
+writable-root = / /=qemu/ /h/ / // / /kle/red
+allow-backend = ns
+writable-root = / /=/ /hred
+allow-backend = ns
+writable-root = / /=/ /h/ /$// /=/ /h/ / / /boe-/ /=/ /h shared
+allow-backend = ns
+writable-root=/ /h shaÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿred
+allow-backend = ns
+writable-root = / /=/ /h/ /h/ / / /boe-/ /=/ /h shared
+allow-backend = ns
+writable-root = / /=/ /h / //kle/ / ÿÿ/©/le”- / -//=/ /h/ /r/ / /h// /h// / /=/ /h/ / / /boe-/ /=/ /h shared
+allow-backend = ns
+writable-root = / /=/ /h/ / // /  / /=/ /hared
+allow-backend = ns
+writable-root = / /=/ able-root=/. /h/ e- /\ -/ /h/ / / /boe-/ /=/ /h shared
+allow-backend = ns
+writable-root = / /=/ /h/ / // /=/ /h/ / / /boe-/ /=/ /h shared
+allow-backend = ns
+writable-root = / /=/ /h/ / // / /kle/ /=/ / /b / / /boe-/ /=/ /h sh 1ared
+allow-backend = ns
+writable-root = / /=/ /h/ /$// /=/ /h/ / / /boe-/ /=/ /h shared
+allow-backend = ns
+writable-root=/ /h shared
+allow-backend = ns
+writable-root = / /=/ /h/ / // /=/ /h/ D/ / /boe-/ /=/ /h shared
+allow-backend = ns
+writable-root = / /=/ /h / // / /kle/ / ÿÿ/©/le”- / -//=/ /h/ /r/ / /h// /h// / /=/ /h/ / / /boe-/ /=/ /h shared
+allow-backend = ns
+writable-root = / /=/ /h/ / // /  / /=/ /hared
+allow-backend = ns
+writable-root = / /=/ able-root=/. /h/ e- / -/ /h/ / / /boe-/ /=/ /h shared
+allow-backend = ns
+writable-root = / /=/ /h/ / // /=/ /h/ / / /boe-/ /=/ /h shared
+allow-backend = ns
+writable-root = / /=/ /h/ / // / /kle/red
+allow-backend = ns
+writable-root = /  / / /b / / Œboe-/ /=/ /h shared
+allow-backend = ns
+writable-root = / /=/ /h/ / / / / /=/ /h/ shared
+allow-backend = ns
+writable-root=/ /h shared
+allow-backend = ns
+writable-root = / /kle/ / ÿÿÿÿ/h/ // / /=/ /h/ e- / -/ /h/ / / /boe-/ /</ /h shared
+allow-backend = ns
+writable-root = / /=/ /h/ / // /=/ /h/ /  /h/ e- / -/ /h/ / / /boe-/ /=/ /h shared
+allow-backend = ns
+writable-root = / /=/ /h/ / // /=/ /h/ / / /boe-/ /=/ /h shared
+allow-backend = ns
+writable-root = / /=/ /h/ 	/ // / /kle/ed
+allow-backend = ns
+writable-root = / /=/ /h/ / //.d#
+#
+#
+#m`x-mem#
+#
+#
+#
+#
+#w-backend = ns/h/ // / /=/ /h/ / / /b / / Œboe-/ /=/ /h shared
+allow-backend = ns
+writable-root = / /=/ /h/ / / / / /=/ /h/ shared
+allow-backend = ns
+writable-root=/ /h shar /=/ /h shared
+allow-backend = ns
+writable-root = / /=/ /h/ / // /=/ /h/ / / /boe-/ /=/ /h shared
+allow-backend = ns
+writable-root = //red
+allow-backend = ns
+writable-root = / /=/ /h/ / // / /kle/ / ÿÿÿÿ/h/ // / /=/ /h/ / / /b / / Œboe-/ /=/ /h shared
+allow-backend = ns
+writable-root = / /=/!/h/ / / / / /=/ /h/ shared
+allow-backend = ns
+writable-root=/ /h shared
+allow-backend = ns
+writable-root = / /kle/ / ÿÿÿÿ/h/ // / /=/ /h/ e- / -/ /h/ / / /boe-/ /=/ /h shared
+allow-backend = ns
+writable-root = / /=/ /h/  // /=/ /h/ /  /h#
+#
+#
+#w-bas
+require-backend = qemu
+#
+#ÿÿÿÿÿÿÿÿÿs
+require-backend = qemu
+#
+#
+##šššššš@
+require-backend = qemu
+#
+#
+##
+#
+#
+#
+#
+#
+#
+#
+#
+#
+# ns
+writable-root = / /=/ /-root=/. /ÿ/ / / /boe-/ /=/ /h shared
+allow-backend = ns
+writable-root = / /=/ /h/ / // / /kle/ / ÿÿÿÿ/h/  / /=/ /h/ /  / / /boe-/ /=/ /h shared
+allow-backend =							 ns
+writable-root = / /=/ /h/ /Ó$// /=/ /h/ / / /boe-/ /=/ /h shared
+allow-backend = ns
+writable-root=/ /h shared
+allow-backend = ns
+writable-root = / =/ /h shared
+allow-backend = ns
+writable-root = / /=qemu/ /h/ / // / /kle/red
+																							allow-backend = ns
+writable-root = / /=/ /h/ / // / /kle/ / ÿÿÿÿ/h/ // / /=/ / /b / / /boe-/ /=/ /h sh 1ared
+allow-backend = ns
+writable-root = / /=/ /h/ /$// /=/ /h/ / / /boe-/ /=/ /h shared
+allow-backend = ns
+writable-root=/ /h shared
+allow-backend = ns
+writable-root = / /=/ /h/ / // /=/ /h/ / / /boe-/ /=/ /h shared
+allow-backend = ns
+writable-root = / /=/ /h / // / /kle/ / ÿÿ/©/le”- / -//=/ /h/ /r/ / /h// /h// / /=/  /=/ /h shared
+allow-backend = ns
+writable-root = / /=/ /h/ / // /  / /=/ /hared
+allow-backend = ns
+writable-root = / /=/ able-root=/. /h/ e- / -/ /h/ / / /boe-/ /=/ /h shared
+allow-backend = ns
+writable-root = / /=/ /h/ / // /=/ /h/ / / /boe-/ /=/ /h shared
+allow-backend = ns
+writable-root = / /=/ /h/ / // / /kle/red
+allow-backend = ns
+writable-root = / /=/ /h/ / // / /kle/ / ÿÿÿÿ/h/ // / /=/ /h/ / / /b / / Œboe-/ /=/ /h shared
+allow-backend = ns
+writable-root = / /=/ /h/ / / / / /=/ /h/ shared
+allow-backend = ns
+writable-root=/ /h e- / -/ /h/ / / /boe-/ /</ /h shared
+allow-backend = ns
+writable-root = / /=/ /h/ / // /=/ /h/ /  /h/ e- / -/ /h/ / / /boe-/ /=/ /h shared
+allow-backend = ns
+writable-root = / /=/ /h/ / // /=/ /h/ / / /boe-/ /=/ /h shared
+allow-backend = ns
+writable-root = / /=/ /h/ 	/ // / /kle/ed
+allow-backend = ns
+writable-root = / /=/ /h/ / //.d#
+#
+#
+#m`x-mem#
+#
+#
+#
+#
+#w-backend = ns/h/ // / /=/ /h/ / / /b / / Œboe-/ /=/ /h shared
+allow-backend = ns
+writable-root = / /=/ /h/ / / / / /=/ /h/ shared
+allow-backend = ns
+writable-root=/ /h shar /=/ /h shared
+allow-backend = ns
+writable-root = / /=/ /h/ / // /=/ /h/ / / /boe-/ /=/ /h shared
+allow-backend = ns
+writable-root = / /=/ /h/ / // / /kle/red
+allow-backend = ns
+writable-root = / /=/ /h/ / // / /kle/ / ÿÿÿÿ/h/ // / /=/ /h/ / / /b / /h/x / / / / /=/ /h/ shared
+allow-backend = ns
+writable-root=/ /h shared
+allow-backend = ns
+writable-root = / /kle/ / ÿÿÿÿ/h/ // / /=/ /h/ e- / -/ /h/ / / /boe-/ /=/ /h shared
+allow-backend = ns
+writable-root = / /=/ /h/ / // /=/ /h/ /  /h/ e- / -/ /h/ / / /boe-/ /=/ /h shared
+allow-backend = ns
+writable-root = / /=/ /h/ / // /=/ // /h shared
+allow-backend = ns
+writable-root = / /=/ /h/ / // / /kle/ed
+allow-backend = ns
+writable-root = / /=/ /h/ / //.d#
+#			ÿÿs
+require-backend = qemu
+#
+#
+##
+#
+#
+#
+#
+#
+#
+#˜ššššššš
+require-backend = qemu
+#/ e- / -/ /h/ / / /boe-/ /=/ /h shared
+allow-backend = ns
+writable-root = / /=/ /h/ / // /=/ /x/ / / /boe-/ /=/ /h shared
+allow-backend = ns
+writable-root = / /=/ /h/ / // / /kle/ed
+allow-backend = ns
+writable-root = / /=/ /h/ / //.d#
+#
+#
+#m`x-m

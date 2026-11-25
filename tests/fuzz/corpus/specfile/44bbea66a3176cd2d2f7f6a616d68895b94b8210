@@ -1,0 +1,3 @@
+bind-cow = /://
+tmpfs=/te
+bind-cow = /c:/d

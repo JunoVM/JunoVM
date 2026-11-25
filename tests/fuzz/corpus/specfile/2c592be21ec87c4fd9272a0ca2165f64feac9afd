@@ -1,0 +1,9 @@
+bind =ç/a:/=:/e
+tmpfs = /e
+tmpfs = /tmp
+mask = /e
+tmpfs = /1
+tmpfs = /tm
+mask = /+:/e
+tmpfs = /0
+tmpfs = /tmd y

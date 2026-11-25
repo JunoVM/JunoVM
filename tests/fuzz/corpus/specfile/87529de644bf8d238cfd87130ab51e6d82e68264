@@ -1,0 +1,4 @@
+apparmor = min
+apparmor = n
+apparmor = f
+apparmor=

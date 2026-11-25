@@ -1,0 +1,17 @@
+max-mem =0K
+#l=1
+max-mem =1K
+#2G
+max-mem =1K
+#m:22G
+max-mem =0K
+#m
+max-mem =1K
+
+max-mem =1K
+#me
+max-mem =0K
+#Q
+max-mem =1K
+#meGÄ
+2

@@ -1,0 +1,2 @@
+egress-allow=o:4
+egress-allow =%:1

@@ -1,0 +1,4 @@
+backend = qemu
+qemu.cpus = 1
+qemu.image = /img
+qemu.machine=11 11110ÿÿ‘-s&@wsecco-------------------rk =ÿÿÿŠv =ÿ------------×Òv =p&

@@ -1,0 +1,4 @@
+seccomp =strict
+init = none
+nesting = allow
+compat32 = it

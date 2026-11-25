@@ -79,12 +79,20 @@ static int qemu_validate(const juno_spec *s)
 		return refuse("keep-cap", "is ns-only");
 	if (s->seccomp == JUNO_SECCOMP_STRICT)
 		return refuse("seccomp = strict", "is ns-only (the VM is the boundary; use default or off)");
+	if (s->seccomp == JUNO_SECCOMP_ALLOWLIST)
+		return refuse("seccomp = allowlist", "is ns-only (the VM is the boundary; use default or off)");
+	if (s->seccomp == JUNO_SECCOMP_LEARN)
+		return refuse("seccomp = learn", "is ns-only (the VM is the boundary; use default or off)");
+	if (s->seccomp == JUNO_SECCOMP_FILE)
+		return refuse("seccomp = file", "is ns-only (the VM is the boundary; use default or off)");
 	if (s->idmap_full)
 		return refuse("idmap = full", "is ns-only");
 	if (s->user_set)
 		return refuse("user", "is ns-only (the guest init runs as root)");
 	if (s->compat32)
 		return refuse("compat32", "is ns-only");
+	if (s->compat_pids)
+		return refuse("compat-pids", "is ns-only (pids come from the guest kernel)");
 	if (s->nesting)
 		return refuse("nesting", "is ns-only");
 	if (s->init == JUNO_INIT_NONE)

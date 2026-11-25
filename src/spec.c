@@ -73,6 +73,9 @@ void juno_spec_free(juno_spec *spec)
 	free(spec->apparmor);
 	free(spec->fds);
 	free(spec->parent);
+	free(spec->seccomp_nrs);
+	free(spec->seccomp_nrs32);
+	free(spec->seccomp_path);
 	for (int i = 0; i < QO_MAX; i++)
 		free(spec->qemu_opt[i]);
 	free(spec);
@@ -91,6 +94,17 @@ static int replace_string(char **dst, const char *value)
 }
 
 const char *juno_spec_backend(const juno_spec *spec) { return spec->backend; }
+
+int juno_spec_net(const juno_spec *spec) { return spec->net; }
+
+const char *juno_spec_cwd(const juno_spec *spec) { return spec->cwd; }
+
+const char *juno_spec_hostname(const juno_spec *spec) { return spec->hostname; }
+
+const char *juno_spec_env_at(const juno_spec *spec, int i)
+{
+	return i >= 0 && i < spec->nenv ? spec->env[i] : NULL;
+}
 
 int juno_spec_set_backend(juno_spec *spec, const char *name)
 {
@@ -192,6 +206,33 @@ int juno_spec_add_mask(juno_spec *spec, const char *path, unsigned flags)
 	return juno_spec_add_mount(spec, JUNO_MOUNT_MASK, NULL, path, flags & JUNO_MASK_OPTIONAL ? JUNO_MNT_OPT : 0);
 }
 
+/* Take the masks back out (the sh dry-run print drops the keys the qemu backend refuses). */
+void juno_spec_clear_masks(juno_spec *spec)
+{
+	int out = 0;
+
+	for (int i = 0; i < spec->nmounts; i++) {
+		if (spec->mounts[i].kind == JUNO_MOUNT_MASK) {
+			free(spec->mounts[i].dst);
+			continue;
+		}
+		spec->mounts[out++] = spec->mounts[i];
+	}
+	spec->nmounts = out;
+}
+
+/* Turn every cow mount into a plain read-write bind (same, for the sh dry-run print). */
+void juno_spec_uncow(juno_spec *spec)
+{
+	for (int i = 0; i < spec->nmounts; i++) {
+		if (spec->mounts[i].kind != JUNO_MOUNT_COW)
+			continue;
+		spec->mounts[i].kind = JUNO_MOUNT_BIND;
+		free(spec->mounts[i].src);	/* the upper is not part of a plain bind */
+		spec->mounts[i].src = strdup(spec->mounts[i].lower);
+	}
+}
+
 int juno_spec_set_net(juno_spec *spec, int mode, const char *name)
 {
 	if (mode < JUNO_NET_NONE || mode > JUNO_NET_NAT)
@@ -227,9 +268,15 @@ int juno_spec_set_limit(juno_spec *spec, int which, uint64_t value)
 	return 0;
 }
 
+void juno_spec_clear_limits(juno_spec *spec)
+{
+	memset(spec->limit, 0, sizeof spec->limit);
+	memset(spec->limit_set, 0, sizeof spec->limit_set);
+}
+
 int juno_spec_set_seccomp(juno_spec *spec, int profile)
 {
-	if (profile < JUNO_SECCOMP_DEFAULT || profile > JUNO_SECCOMP_OFF)
+	if (profile < JUNO_SECCOMP_DEFAULT || profile > JUNO_SECCOMP_FILE)
 		return -EINVAL;
 	spec->seccomp = profile;
 	return 0;
@@ -264,6 +311,16 @@ int juno_spec_add_landlock(juno_spec *spec, const char *path, unsigned access)
 	rule->access = access;
 	spec->nll++;
 	return 0;
+}
+
+/* Take the Landlock rules back out (the sh sugar adds them for ns; the qemu backend refuses them). */
+void juno_spec_clear_landlock(juno_spec *spec)
+{
+	for (int i = 0; i < spec->nll; i++)
+		free(spec->ll[i].path);
+	free(spec->ll);
+	spec->ll = NULL;
+	spec->nll = 0;
 }
 
 /* Deep copy of a string array into a NULL-terminated list; 0 on success. */
@@ -458,6 +515,13 @@ int juno_spec_set_init_dumpable(juno_spec *spec, int dumpable)
 	return 0;
 }
 
+/* Take the dumpable switch back out (the sh sugar sets it for ns; qemu refuses the key). */
+void juno_spec_clear_init_dumpable(juno_spec *spec)
+{
+	spec->init_nodump = false;
+	spec->init_dump_set = 0;
+}
+
 int juno_spec_set_nesting(juno_spec *spec, int allow)
 {
 	spec->nesting = !!allow;
@@ -578,6 +642,18 @@ juno_spec *juno_spec_dup(const juno_spec *spec)
 	copy->egress_deny = copy->egress_allow = copy->proxy_allow = copy->pubs = NULL;
 	copy->routes = copy->route_hdrs = NULL;
 	copy->snap_inc = NULL;
+	copy->seccomp_nrs = copy->seccomp_nrs32 = NULL;
+	copy->seccomp_nn = copy->seccomp_nn32 = 0;
+	if ((spec->seccomp_nn && !(copy->seccomp_nrs = malloc(sizeof(long) * spec->seccomp_nn))) ||
+	    (spec->seccomp_nn32 && !(copy->seccomp_nrs32 = malloc(sizeof(long) * spec->seccomp_nn32))))
+		goto fail;
+	if (spec->seccomp_nn)
+		memcpy(copy->seccomp_nrs, spec->seccomp_nrs, sizeof(long) * spec->seccomp_nn);
+	if (spec->seccomp_nn32)
+		memcpy(copy->seccomp_nrs32, spec->seccomp_nrs32, sizeof(long) * spec->seccomp_nn32);
+	copy->seccomp_path = spec->seccomp_path ? strdup(spec->seccomp_path) : NULL;
+	if (spec->seccomp_path && !copy->seccomp_path)
+		goto fail;
 	copy->nfds = 0;
 	copy->nmounts = copy->nll = 0;
 	copy->stdio[0] = copy->stdio[1] = copy->stdio[2] = -1;
@@ -586,7 +662,8 @@ juno_spec *juno_spec_dup(const juno_spec *spec)
 	    (spec->hostname && !copy->hostname) || (spec->apparmor && !copy->apparmor) ||
 	    (spec->netname && !copy->netname) ||
 	    (spec->preset_used && !copy->preset_used) || (spec->policy && !copy->policy) ||
-	    (spec->secret_source && !copy->secret_source) || (spec->parent && !copy->parent))
+	    (spec->secret_source && !copy->secret_source) || (spec->parent && !copy->parent) ||
+	    (spec->seccomp_nn && !copy->seccomp_nrs) || (spec->seccomp_nn32 && !copy->seccomp_nrs32))
 		goto fail;
 
 #define COPY_LIST(field, count) \
@@ -641,6 +718,11 @@ int juno_spec_set_tty(juno_spec *spec, int on)
 	return 0;
 }
 
+void juno_spec_clear_keepcaps(juno_spec *spec)
+{
+	spec->keepcaps = 0;
+}
+
 int juno_spec_set_idmap_full(juno_spec *spec, int full)
 {
 	spec->idmap_full = !!full;
@@ -655,6 +737,14 @@ int juno_spec_set_user(juno_spec *spec, int uid, int gid)
 	spec->uid = uid;
 	spec->gid = gid < 0 ? uid : gid;
 	return 0;
+}
+
+/* Take the id switch back out (the sh sugar adds it for ns; the qemu backend refuses a user). */
+void juno_spec_clear_user(juno_spec *spec)
+{
+	spec->user_set = false;
+	spec->uid = 0;
+	spec->gid = 0;
 }
 
 /* a.b.c.d[/n] -> network order address and prefix length */
@@ -713,6 +803,10 @@ int juno_spec_add_proxy_allow(juno_spec *spec, const char *host_port)
 		if (*p >= 'A' && *p <= 'Z')
 			*p += 'a' - 'A';
 	}
+	/* "example.com." is the same name: one trailing dot is dropped so it still matches */
+	if (colon - host_port > 1 && copy[colon - host_port - 1] == '.')
+		memmove(copy + (colon - host_port) - 1, copy + (colon - host_port),
+			strlen(copy + (colon - host_port)) + 1);
 	return juno_append(&spec->proxy_allow, &spec->nproxy, copy) ? -ENOMEM : 0;
 }
 

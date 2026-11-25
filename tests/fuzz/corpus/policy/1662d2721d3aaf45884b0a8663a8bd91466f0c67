@@ -1,0 +1,2 @@
+allow-backend= ns
+require-backend = qemu

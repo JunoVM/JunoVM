@@ -299,7 +299,7 @@ static int net_rank_check(const juno_spec *par, const juno_spec *c, char *key, s
 	if (c->keepcaps & ~par->keepcaps)
 		return denied(key, kl, "keep-cap", "capabilities beyond the delegating cell's");
 	{
-		static const int rank[] = { 1, 2, 0 };	/* default, strict, off */
+		static const int rank[] = { 1, 2, 0, 3, 1, 2 };	/* default, strict, off, allowlist, learn, file */
 
 		if (rank[c->seccomp] < rank[par->seccomp])
 			return denied(key, kl, "seccomp", "a weaker syscall filter than the delegating cell's");

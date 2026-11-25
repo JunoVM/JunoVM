@@ -1,0 +1,46 @@
+root=dir:-t=dir:ôp/../olroo8lq.iworkspace  = 0
+keep-cap= sys_admin
+apparmor = fo
+keep-cap= sys_admin
+apparmor = fooi= 
+publish= 06390:80
+keep-cap= sys_admin
+workspace  = 
+publish= 25560:80
+keep-cap= sys_admin
+apparmor = fo
+publish= 33950:80
+keep-cap= sys_admin
+apparmor = foo80
+keep-cap= sys_admin
+apparmor = fo
+publish= 33950:81
+keep-cap= sys_admin
+apparmor =0
+keep-cap= 0
+keep-cap= sys_admin
+apparmor = fo
+keep-cap= sys_admin
+apparmor = f
+apparmor = fo
+publish= 33950:80
+keep-cap= sys_admin
+apparmor = foo80
+keep-cap= sys_admin
+apparmor = fo
+publish= 33950:80
+keep-cap= sys_admin
+apparmor =0
+keep-cap= 0
+keep-cap= sys_admin
+apparmor = fo
+keep-cap= sys_admin
+apparmor = fooi= 
+publish= 06390:80
+keep-cap= sys_admin
+workspace  = 
+publish= 25560:88
+keep-cap= sys_admin
+apparmor = fo
+pulls= = max-c= max-cells= 0
+pol=icyat= =.m

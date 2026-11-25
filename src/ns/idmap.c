@@ -93,7 +93,26 @@ static const char *subid_file(int want_gid)
 	return override && *override ? override : (want_gid ? "/etc/subgid" : "/etc/subuid");
 }
 
-/* first "user:start:count" or "uid:start:count" line of /etc/subuid or /etc/subgid */
+/* One "name:start:count" line: 0 when it names us (user or uid text) with a nonzero count.
+ * The line is cut at the first colon, as the file reader has always done. */
+int juno_subid_line(char *line, const char *user, const char *uid_text, unsigned long *start, unsigned long *count)
+{
+	char *first_colon = strchr(line, ':');
+	char *second_colon = first_colon ? strchr(first_colon + 1, ':') : NULL;
+
+	if (!second_colon)
+		return -1;
+	*first_colon = 0;
+	if ((user && !strcmp(line, user)) || !strcmp(line, uid_text)) {
+		*start = strtoul(first_colon + 1, NULL, 10);
+		*count = strtoul(second_colon + 1, NULL, 10);
+		if (*count > 0)
+			return 0;
+	}
+	return -1;
+}
+
+/* first matching line of a /etc/subuid or /etc/subgid image */
 static int read_subid_range(const char *file, unsigned long *start, unsigned long *count)
 {
 	char line[256], uid_text[24], pw_buf[1024];
@@ -107,20 +126,8 @@ static int read_subid_range(const char *file, unsigned long *start, unsigned lon
 	if (!fp)
 		return -1;
 
-	while (found < 0 && fgets(line, sizeof line, fp)) {
-		char *first_colon = strchr(line, ':');
-		char *second_colon = first_colon ? strchr(first_colon + 1, ':') : NULL;
-
-		if (!second_colon)
-			continue;
-		*first_colon = 0;
-		if ((pw_result && !strcmp(line, pw_result->pw_name)) || !strcmp(line, uid_text)) {
-			*start = strtoul(first_colon + 1, NULL, 10);
-			*count = strtoul(second_colon + 1, NULL, 10);
-			if (*count > 0)
-				found = 0;
-		}
-	}
+	while (found < 0 && fgets(line, sizeof line, fp))
+		found = juno_subid_line(line, pw_result ? pw_result->pw_name : NULL, uid_text, start, count) == 0 ? 0 : -1;
 	fclose(fp);
 	return found;
 }

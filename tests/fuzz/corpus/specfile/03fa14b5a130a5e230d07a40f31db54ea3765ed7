@@ -1,0 +1,5 @@
+#Šot-o
+bind-ro = /:/
+bind-ro = /x:/h
+bind-ro = :/dst-ro
+bind-ro =

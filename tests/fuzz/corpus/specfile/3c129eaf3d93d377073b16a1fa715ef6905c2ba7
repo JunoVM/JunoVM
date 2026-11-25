@@ -1,0 +1,28 @@
+workspace  = 
+publish= 12780:80
+keep-cap= sys_admin
+apparmor = fo
+keep-cap= sys_admin
+apparmor = fooi= 
+publish= 12780:80
+keep-cap= sys_admin
+workspace  = 
+publish=780:80
+keep-cap= sys_admin
+apparmor = fo
+publish= 33950:80
+keep-cap= sys_admin
+apparmor = fooi=dmin
+workspace  = 
+publish= 12780:80
+keep-cap= sys_admin
+apparmor =  fooi= 
+publish= 12780:80
+keep-cap= sys_admin
+workspace  = 
+publish= 12780:80
+keep-cap= sys_admin
+apparmor = fo
+publish= 33950:80
+keep-cap= sys_adm0
+keep-c!ps =

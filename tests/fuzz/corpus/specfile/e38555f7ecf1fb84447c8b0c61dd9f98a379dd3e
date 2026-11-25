@@ -1,0 +1,5 @@
+net = nat
+egress-allow = 65.0.0.0/8
+egress-deny = 192.168.0.0/16
+egress-allow = 6.0.0.0/8
+]=co
