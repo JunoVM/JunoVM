@@ -1,0 +1,8 @@
+backend = qemu
+qemu.kernel = /boot/vmlinuz
+qemu.initrd = /boot/juno-initrd.img
+qemu.arch = x86_64
+qemu.machine = q35
+qemu.image = /var/lib/juno/images/base.qcow2
+net = nat
+argv = /bin/true

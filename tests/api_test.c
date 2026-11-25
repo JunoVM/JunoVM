@@ -126,7 +126,7 @@ static void t_probe(void)
 {
 	char rep[2048];
 	int r = juno_probe("ns", rep, sizeof rep);
-	int bad = juno_probe("qemu", rep, sizeof rep);
+	int bad = juno_probe("nosuch", rep, sizeof rep);
 	juno_probe("ns", rep, sizeof rep);
 	CHECK("api-probe", r == 0 && strstr(rep, "userns: yes") && bad < 0, "ns=%d qemu=%d", r, bad);
 }
@@ -350,6 +350,20 @@ static int slurp(const char *path, char *buf, size_t len)
 	return 0;
 }
 
+static void t_snapshot_api(void)
+{
+	juno_spec *s = juno_spec_new();
+	int a = juno_snapshot("nosuchcell", "t1", NULL), b = juno_snapshot("nosuchcell", "bad/tag", NULL);
+	int c = juno_snapshot_list("nosuchcell", NULL, NULL), d = juno_restore("nosuchcell", "t1");
+	int e = juno_fork("nosuchcell", "t1", "newcell", 0, NULL, NULL), f = juno_snapshot_remove("nosuchcell", "t1");
+	int g = juno_snapshot("nosuchcell", ".hidden", NULL), h = juno_spec_set_option(s, "snapshot-include", "relative");
+
+	CHECK("api-snapshot-errors", a == -ENOENT && b == -EINVAL && c == -ENOENT && d == -ENOENT && e == -ENOENT &&
+	      f == -ENOENT && g == -EINVAL && h == -EINVAL && !strcmp(juno_err_code(ENOTEMPTY), "NOT_STOPPED"),
+	      "missing cell %d %d %d %d %d, bad tags %d %d, bad include %d", a, c, d, e, f, b, g, h);
+	juno_spec_free(s);
+}
+
 static void t_spec_roundtrip(void)
 {
 	char a[4096], b[4096], tmp1[] = "/tmp/juno-spec1-XXXXXX", tmp2[] = "/tmp/juno-spec2-XXXXXX", bad[] = "/tmp/juno-spec3-XXXXXX";
@@ -363,7 +377,7 @@ static void t_spec_roundtrip(void)
 		{ "nofile", "64" }, { "cpu-weight", "50" }, { "timeout", "2.5" }, { "seccomp", "strict" },
 		{ "keep-cap", "net_raw" }, { "keep-cap", "21" }, { "landlock-ro", "/usr" }, { "landlock-rw", "/tmp" },
 		{ "init", "none" }, { "nesting", "allow" }, { "publish", "8080:80" }, { "publish", "127.0.0.2:81:82" },
-		{ "restart", "on-failure" }, { "max-restarts", "4" },
+		{ "restart", "on-failure" }, { "max-restarts", "4" }, { "snapshot-include", "/b" },
 		{ "argv", "sh -c 'echo \"a b\"; exit 3' 'it'\\''s'" },
 	};
 	int r = 0, fd1 = mkstemp(tmp1), fd2 = mkstemp(tmp2), fd3 = mkstemp(bad);
@@ -932,6 +946,7 @@ int main(void)
 	t_timeout_oob();
 	t_threads();
 	t_spec_roundtrip();
+	t_snapshot_api();
 	t_timeout_poll_only();
 	t_local_exec();
 	t_named_api();

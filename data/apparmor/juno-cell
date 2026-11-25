@@ -1,0 +1,23 @@
+# Copyright 2026, Dario Casalinuovo.
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# Coarse second layer of a cell's confinement, on top of the namespace, seccomp, capability and
+# Landlock rules (security.md): the per-path write rules stay with Landlock, this profile denies
+# what no cell needs anywhere - mount, umount, pivot_root, ptrace and signals aimed outside the
+# profile, and the juno state and secret directories under the user's home.
+# Loaded with: sudo apparmor_parser -r data/apparmor/juno-cell
+abi <abi/3.0>,
+include <tunables/global>
+profile juno-cell flags=(attach_disconnected,mediate_deleted) {
+  include <abstractions/base>
+  file,
+  network,
+  signal (send, receive) peer=juno-cell,
+  signal (receive),
+  ptrace (read, trace) peer=juno-cell,
+  unix,
+  capability,
+  deny mount, deny umount, deny pivot_root,
+  deny @{HOME}/.config/junocode/secrets/** rwklx,
+  deny @{HOME}/.local/share/juno/** rwklx,
+  deny /sys/kernel/security/** w,
+}

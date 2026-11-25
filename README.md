@@ -51,6 +51,8 @@ Embedding: `make -C examples && examples/embed` (see docs/api.md).
 - `docs/spec.md` spec file keys, presets, root kinds
 - `docs/api.md` the C API and an embedding example
 - `docs/networking.md` network modes, egress policy, egress proxy, published ports
+- `docs/policy.md` policy files: limits, allow-lists, writable roots, nesting, inheritance
+- `docs/snapshots.md` snapshots, forks and restore of overlay cells
 - `docs/security.md` isolation layers and honest limits
 
 ## Known limits

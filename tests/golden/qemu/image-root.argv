@@ -1,0 +1,55 @@
+# prepare
+qemu-img
+create
+-f
+qcow2
+-b
+/var/lib/juno/images/base.qcow2
+-F
+qcow2
+@RUN@/root.qcow2
+
+# boot
+qemu-system-x86_64
+-M
+microvm
+-accel
+kvm
+-accel
+tcg
+-cpu
+max
+-nodefaults
+-no-user-config
+-no-reboot
+-display
+none
+-serial
+stdio
+-monitor
+none
+-qmp
+unix:@RUN@/qmp.sock,server,nowait
+-m
+512M
+-smp
+1
+-kernel
+/boot/vmlinuz
+-initrd
+/boot/juno-initrd.img
+-append
+console=ttyS0 panic=-1 reboot=k init=/juno-init root=/dev/vda rw
+-drive
+file=@RUN@/root.qcow2,if=none,id=root,format=qcow2
+-device
+virtio-blk-device,drive=root
+-device
+vhost-vsock-device,guest-cid=@CID@
+
+# guest (sent over vsock)
+hostname=juno
+cwd=/
+net=none
+tty=no
+argv=/bin/true

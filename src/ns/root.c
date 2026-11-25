@@ -17,8 +17,30 @@
 #ifndef MOUNT_ATTR_RDONLY
 #define MOUNT_ATTR_RDONLY 1
 #endif
+#ifndef MOUNT_ATTR_NODEV
+#define MOUNT_ATTR_NODEV 4
+#endif
 #ifndef AT_RECURSIVE
 #define AT_RECURSIVE 0x8000
+#endif
+
+#ifndef OPEN_TREE_CLONE
+#define OPEN_TREE_CLONE 1
+#endif
+#ifndef OPEN_TREE_CLOEXEC
+#define OPEN_TREE_CLOEXEC O_CLOEXEC
+#endif
+#ifndef MOVE_MOUNT_F_EMPTY_PATH
+#define MOVE_MOUNT_F_EMPTY_PATH 0x4
+#endif
+#ifndef MOVE_MOUNT_T_EMPTY_PATH
+#define MOVE_MOUNT_T_EMPTY_PATH 0x40
+#endif
+#ifndef SYS_open_tree
+#define SYS_open_tree 428
+#endif
+#ifndef SYS_move_mount
+#define SYS_move_mount 429
 #endif
 
 #define NAME_MAX_COMPONENT 256
@@ -109,39 +131,47 @@ static int mount_fd(const char *src, int target_fd, const char *type, unsigned l
 	return mount(src, path, type, flags, data);
 }
 
-static int set_readonly(int root_fd, const char *rel, int is_file)
-{
-	struct mount_attr attr = { .attr_set = MOUNT_ATTR_RDONLY };
-	int fd = ns_open_in(root_fd, rel, is_file);
-	long rc;
-	int saved;
-
-	if (fd < 0)
-		return -1;
-	rc = syscall(SYS_mount_setattr, fd, "", AT_EMPTY_PATH | AT_RECURSIVE, &attr, sizeof attr);
-	saved = errno;
-	close(fd);
-	errno = saved;
-	return (int)rc;
-}
-
-/* mount src (or a fresh fs) at rel below root_fd */
-int ns_mount_at(int root_fd, const char *src, const char *rel, const char *type,
-	unsigned long flags, const char *data, int is_file, int readonly)
+/* Bind src at rel: clone, set attrs on the detached tree, then move it onto the pinned
+ * target, so no path is resolved again after the mount. Fresh filesystems take MS_RDONLY. */
+static int ns_mount_at_attrs(int root_fd, const char *src, const char *rel, const char *type,
+	unsigned long flags, const char *data, int is_file, int readonly, unsigned long long extra)
 {
 	int fd = ns_open_in(root_fd, rel, is_file);
 	int rc, saved;
 
 	if (fd < 0)
 		return -1;
-	rc = mount_fd(src, fd, type, flags, data);
+	if (flags & MS_BIND) {
+		struct mount_attr attr = { .attr_set = extra | (readonly ? MOUNT_ATTR_RDONLY : 0) };
+		int tree = syscall(SYS_open_tree, AT_FDCWD, src,
+			OPEN_TREE_CLONE | OPEN_TREE_CLOEXEC | ((flags & MS_REC) ? AT_RECURSIVE : 0));
+
+		rc = -1;
+		if (tree >= 0) {
+			rc = 0;
+			if (attr.attr_set)
+				rc = syscall(SYS_mount_setattr, tree, "", AT_EMPTY_PATH | AT_RECURSIVE,
+					&attr, sizeof attr);
+			if (rc == 0)
+				rc = syscall(SYS_move_mount, tree, "", fd, "",
+					MOVE_MOUNT_F_EMPTY_PATH | MOVE_MOUNT_T_EMPTY_PATH);
+			saved = errno;
+			close(tree);
+			errno = saved;
+		}
+	} else {
+		rc = mount_fd(src, fd, type, readonly ? flags | MS_RDONLY : flags, data);
+	}
 	saved = errno;
 	close(fd);
-	if (rc < 0) {
-		errno = saved;
-		return -1;
-	}
-	return readonly ? set_readonly(root_fd, rel, is_file) : 0;
+	errno = saved;
+	return rc < 0 ? -1 : 0;
+}
+
+int ns_mount_at(int root_fd, const char *src, const char *rel, const char *type,
+	unsigned long flags, const char *data, int is_file, int readonly)
+{
+	return ns_mount_at_attrs(root_fd, src, rel, type, flags, data, is_file, readonly, 0);
 }
 
 #define STEP(...) ns_die(ctx, __VA_ARGS__)
@@ -262,10 +292,36 @@ static void check_overlay_path(struct ns_ctx *ctx, const char *path, const char 
 	}
 }
 
+static int lookup_in(int root_fd, const char *rel, int *is_dir);
+
+/* Open the path the policy check approved without following symlinks, and make sure the object
+ * really sits there; the caller mounts from /proc/self/fd/N so the checked object is the mounted one. */
+static int pin_open(struct ns_ctx *ctx, const char *path)
+{
+	char link[64], got[STAGE_PATH_MAX];
+	int top = open("/", O_PATH | O_DIRECTORY | O_CLOEXEC), is_dir, fd;
+	ssize_t n;
+
+	if (top < 0)
+		STEP("open /");
+	fd = lookup_in(top, path, &is_dir);
+	close(top);
+	if (fd < 0)
+		STEP("pin %s", path);
+	ns_fmt(link, sizeof link, "/proc/self/fd/%d", fd);
+	n = readlink(link, got, sizeof got - 1);
+	if (n < 0 || (size_t)n != strlen(path) || memcmp(got, path, n)) {
+		errno = ESTALE;
+		STEP("%s changed while the cell started", path);
+	}
+	return fd;
+}
+
 static void overlay_root(struct ns_ctx *ctx)
 {
 	const juno_spec *spec = ctx->spec;
-	char opts[4096];
+	char opts[4096], upper[64];
+	int pin = -1;
 	size_t len;
 
 	if (!spec->nlayers) {
@@ -277,11 +333,16 @@ static void overlay_root(struct ns_ctx *ctx)
 		check_overlay_path(ctx, spec->layers[i], "layer");
 		len += ns_fmt(opts + len, sizeof opts - len, "%s%s", i ? ":" : "", spec->layers[i]);
 	}
+	if (ctx->pin_root) {
+		pin = pin_open(ctx, ctx->pin_root);
+		ns_fmt(upper, sizeof upper, "/proc/self/fd/%d", pin);
+	}
 	if (strpbrk(spec->root_path, ",:") || strpbrk(ctx->workdir, ",:")) {
 		errno = EINVAL;
 		STEP("overlay upper %s", spec->root_path);
 	}
-	len += ns_fmt(opts + len, sizeof opts - len, ",upperdir=%s,workdir=%s", spec->root_path, ctx->workdir);
+	len += ns_fmt(opts + len, sizeof opts - len, ",upperdir=%s,workdir=%s",
+		      pin >= 0 ? upper : spec->root_path, ctx->workdir);
 	if (len + 12 >= sizeof opts) {
 		errno = ENAMETOOLONG;
 		STEP("overlay options");
@@ -293,6 +354,8 @@ static void overlay_root(struct ns_ctx *ctx)
 		if (mount("overlay", ctx->stage, "overlay", MS_NODEV | MS_NOSUID, opts) < 0)
 			STEP("mount overlay (upper %s)", spec->root_path);
 	}
+	if (pin >= 0)
+		close(pin);
 }
 
 int ns_net_up(void)
@@ -337,6 +400,42 @@ static void bind_generated_resolv(struct ns_ctx *ctx, int root_fd)
 		STEP("bind /etc/resolv.conf");
 }
 
+/* DST shows lower through an overlay; upper (pinned when a policy checked it) takes the writes */
+static void mount_cow(struct ns_ctx *ctx, int root_fd, const struct juno_mount *mnt, const char *pinned)
+{
+	char opts[4096 + 16], upper[64], lower[64], work[STAGE_PATH_MAX];
+	int pin = -1, lpin = -1, rc;
+	size_t len;
+
+	check_overlay_path(ctx, mnt->lower, "lower");
+	check_overlay_path(ctx, mnt->src, "upper");
+	ns_fmt(work, sizeof work, "%s.work", mnt->src);
+	if (pinned) {
+		pin = pin_open(ctx, pinned);
+		ns_fmt(upper, sizeof upper, "/proc/self/fd/%d", pin);
+		/* the lower was checked with the upper: pin it too, the kernel would follow symlinks */
+		lpin = pin_open(ctx, mnt->lower);
+		ns_fmt(lower, sizeof lower, "/proc/self/fd/%d", lpin);
+	}
+	len = ns_fmt(opts, 4096, "lowerdir=%s,upperdir=%s,workdir=%s", pinned ? lower : mnt->lower,
+		     pinned ? upper : mnt->src, work);
+	if (len + 12 >= 4096) {
+		errno = ENAMETOOLONG;
+		STEP("bind-cow options for %s", mnt->dst);
+	}
+	rc = ns_mount_at(root_fd, "overlay", mnt->dst, "overlay", MS_NODEV | MS_NOSUID, opts, 0, 0);
+	if (rc < 0) {	/* unprivileged overlay needs user xattrs on some kernels */
+		strcpy(opts + len, ",userxattr");
+		rc = ns_mount_at(root_fd, "overlay", mnt->dst, "overlay", MS_NODEV | MS_NOSUID, opts, 0, 0);
+	}
+	if (rc < 0)
+		STEP("mount bind-cow %s -> %s", mnt->lower, mnt->dst);
+	if (pin >= 0)
+		close(pin);
+	if (lpin >= 0)
+		close(lpin);
+}
+
 static void mount_user_mounts(struct ns_ctx *ctx, int root_fd)
 {
 	const juno_spec *spec = ctx->spec;
@@ -344,19 +443,112 @@ static void mount_user_mounts(struct ns_ctx *ctx, int root_fd)
 	for (int i = 0; i < spec->nmounts; i++) {
 		const struct juno_mount *mnt = &spec->mounts[i];
 		int readonly = !!(mnt->flags & JUNO_MNT_RO);
+		char srcbuf[64];
+		const char *src;
+		int pin = -1;
 		struct stat st;
 
+		if (mnt->kind == JUNO_MOUNT_MASK)
+			continue;
+		if (mnt->kind == JUNO_MOUNT_COW) {
+			mount_cow(ctx, root_fd, mnt, ctx->pin_mnt[i]);
+			continue;
+		}
 		if (mnt->kind == JUNO_MOUNT_TMPFS) {
 			if (ns_mount_at(root_fd, "tmpfs", mnt->dst, "tmpfs", MS_NOSUID | MS_NODEV,
 					ctx->utmpopt, 0, readonly) < 0)
 				STEP("mount tmpfs at %s", mnt->dst);
 			continue;
 		}
-		if (stat(mnt->src, &st) < 0)
+		src = mnt->src;
+		if (ctx->pin_mnt[i]) {
+			pin = pin_open(ctx, ctx->pin_mnt[i]);
+			ns_fmt(srcbuf, sizeof srcbuf, "/proc/self/fd/%d", pin);
+			src = srcbuf;
+		}
+		if (stat(src, &st) < 0)
 			STEP("mount bind: source %s", mnt->src);
-		if (ns_mount_at(root_fd, mnt->src, mnt->dst, NULL, MS_BIND | MS_REC, NULL,
-				!S_ISDIR(st.st_mode), readonly) < 0)
+		if (ns_mount_at_attrs(root_fd, src, mnt->dst, NULL, MS_BIND | MS_REC, NULL,
+				!S_ISDIR(st.st_mode), readonly, ctx->dev_ok[i] ? 0 : MOUNT_ATTR_NODEV) < 0)
 			STEP("mount bind %s -> %s", mnt->src, mnt->dst);
+		if (pin >= 0)
+			close(pin);
+	}
+}
+
+/* Existing path below root_fd, one component at a time without following symlinks (nothing is
+ * created). Returns an O_PATH fd, -1 with errno; *is_dir tells the kind of the last component. */
+static int lookup_in(int root_fd, const char *rel, int *is_dir)
+{
+	int cur = dup(root_fd);
+	const char *pos = rel;
+
+	if (cur < 0)
+		return -1;
+	for (;;) {
+		char name[NAME_MAX_COMPONENT];
+		struct stat st;
+		size_t len;
+		int fd;
+
+		while (*pos == '/')
+			pos++;
+		if (!*pos)
+			break;
+		len = strcspn(pos, "/");
+		if (len >= sizeof name || (len <= 2 && !strncmp(pos, "..", len)) || (len == 1 && *pos == '.')) {
+			close(cur);
+			errno = len >= sizeof name ? ENAMETOOLONG : EINVAL;
+			return -1;
+		}
+		memcpy(name, pos, len);
+		name[len] = 0;
+		fd = openat(cur, name, O_PATH | O_NOFOLLOW | O_CLOEXEC);
+		close(cur);
+		if (fd < 0)
+			return -1;
+		if (fstat(fd, &st) < 0 || S_ISLNK(st.st_mode) || (pos[len] && !S_ISDIR(st.st_mode))) {
+			close(fd);
+			errno = S_ISLNK(st.st_mode) ? ELOOP : ENOTDIR;
+			return -1;
+		}
+		*is_dir = S_ISDIR(st.st_mode);
+		cur = fd;
+		pos += len;
+	}
+	return cur;
+}
+
+#define MASK_FILE ".juno-mask"
+
+/* Last of all mounts: a directory becomes an empty read-only tmpfs, anything else an empty
+ * read-only file, so the hidden path looks absent. empty_fd is that file, on the cell's own /run. */
+static void mount_masks(struct ns_ctx *ctx, int root_fd, int empty_fd)
+{
+	const juno_spec *spec = ctx->spec;
+	char src[64];
+
+	for (int i = 0; i < spec->nmounts; i++) {
+		const struct juno_mount *mnt = &spec->mounts[i];
+		int is_dir = 0, fd;
+
+		if (mnt->kind != JUNO_MOUNT_MASK)
+			continue;
+		fd = lookup_in(root_fd, mnt->dst, &is_dir);
+		if (fd < 0 && errno == ENOENT && (mnt->flags & JUNO_MNT_OPT))
+			continue;
+		if (fd < 0)
+			STEP("mask %s", mnt->dst);
+		close(fd);
+		if (is_dir) {
+			if (ns_mount_at(root_fd, "tmpfs", mnt->dst, "tmpfs", MS_NOSUID | MS_NODEV | MS_NOEXEC,
+					"mode=0555,size=4k,nr_inodes=2", 0, 1) < 0)
+				STEP("mask directory %s", mnt->dst);
+			continue;
+		}
+		ns_fmt(src, sizeof src, "/proc/self/fd/%d", empty_fd);
+		if (ns_mount_at(root_fd, src, mnt->dst, NULL, MS_BIND, NULL, 1, 1) < 0)
+			STEP("mask file %s", mnt->dst);
 	}
 }
 
@@ -386,15 +578,24 @@ static void pivot_into_stage(struct ns_ctx *ctx)
 int ns_build_root(struct ns_ctx *ctx)
 {
 	const juno_spec *spec = ctx->spec;
-	int root_fd;
+	int root_fd, run_fd = -1, empty_fd = -1;
+	char srcbuf[64];
 
 	switch (spec->root_kind) {
 	case JUNO_ROOT_HOST_RO:
 		host_ro_root(ctx);
 		break;
 	case JUNO_ROOT_DIR:
-		if (mount(spec->root_path, ctx->stage, NULL, MS_BIND | MS_REC, NULL) < 0)
+		if (ctx->pin_root) {
+			int pin = pin_open(ctx, ctx->pin_root);
+
+			ns_fmt(srcbuf, sizeof srcbuf, "/proc/self/fd/%d", pin);
+			if (mount(srcbuf, ctx->stage, NULL, MS_BIND | MS_REC, NULL) < 0)
+				STEP("bind root dir %s", spec->root_path);
+			close(pin);
+		} else if (mount(spec->root_path, ctx->stage, NULL, MS_BIND | MS_REC, NULL) < 0) {
 			STEP("bind root dir %s", spec->root_path);
+		}
 		break;
 	case JUNO_ROOT_OVERLAY:
 		overlay_root(ctx);
@@ -427,7 +628,40 @@ int ns_build_root(struct ns_ctx *ctx)
 	    faccessat(root_fd, "etc/resolv.conf", F_OK, AT_SYMLINK_NOFOLLOW) < 0)
 		bind_generated_resolv(ctx, root_fd);
 
+	if (ctx->policytxt) {	/* read-only binds onto themselves: neither can be unlinked or rewritten from inside */
+		static const struct { const char *name, *path; } files[] = {
+			{ ".juno-policy", JUNO_POLICY_IN_CELL }, { ".juno-cell", JUNO_CELL_MARK },
+		};
+		int fd = ns_open_in(root_fd, "/run", 0);
+
+		for (int i = 0; i < 2; i++) {
+			char self[STAGE_PATH_MAX];
+
+			if (fd < 0 || write_new_file(fd, files[i].name, i ? "policy\n" : ctx->policytxt) < 0)
+				STEP("write the inherited policy");
+			ns_fmt(self, sizeof self, "%s/run/%s", ctx->stage, files[i].name);
+			if (ns_mount_at(root_fd, self, files[i].path, NULL, MS_BIND, NULL, 1, 1) < 0)
+				STEP("bind the inherited policy");
+		}
+		close(fd);
+	}
+	/* the empty file for file masks lives on the cell's /run tmpfs, opened before a user mount can cover it */
+	for (int i = 0; i < spec->nmounts; i++) {
+		if (spec->mounts[i].kind != JUNO_MOUNT_MASK)
+			continue;
+		run_fd = ns_open_in(root_fd, "/run", 0);
+		empty_fd = run_fd < 0 ? -1 : openat(run_fd, MASK_FILE, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0444);
+		if (empty_fd < 0)
+			STEP("create the empty mask file");
+		break;
+	}
 	mount_user_mounts(ctx, root_fd);
+	if (empty_fd >= 0) {
+		mount_masks(ctx, root_fd, empty_fd);
+		unlinkat(run_fd, MASK_FILE, 0);
+		close(empty_fd);
+		close(run_fd);
+	}
 	close(root_fd);
 
 	pivot_into_stage(ctx);

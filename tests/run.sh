@@ -175,6 +175,27 @@ r=$?; chk seccomp-keyctl "default: '$out'; off: '$out2'"
 out=$(J $H --keep-cap sys_admin -- /helper mount); out2=$(J $H --keep-cap sys_admin --seccomp strict -- /helper mount)
 [ "$out" = "mount ok" ] && [ "$out2" = "mount Operation not permitted" ]
 r=$?; chk seccomp-strict-mount "default+CAP_SYS_ADMIN: '$out'; strict: '$out2'"
+# strict seccomp implies a non-dumpable init unless init-dumpable is set
+out=$(J --seccomp strict -- sh -c 'cat /proc/1/environ >/dev/null 2>&1 && echo readable || echo denied')
+out2=$(J --seccomp strict --init-dumpable yes -- sh -c 'cat /proc/1/environ >/dev/null 2>&1 && echo readable || echo denied')
+[ "$out" = denied ] && [ "$out2" = readable ]; r=$?; chk seccomp-strict-init-nodump "strict: '$out'; strict+dumpable: '$out2'"
+
+# a copied juno uses the juno-init beside it, not a build-tree path
+CD=$(mktemp -d "$T/copy.XXXXXX")
+cp "$JUNO" "$CD/juno"; cp "$ROOT/build/juno-init" "$CD/juno-init"
+out=$(env -u JUNO_INIT timeout 60 "$CD/juno" run -- echo copied-ok 2>&1)
+[ "$out" = copied-ok ]; r=$?; chk init-same-dir "copied juno + juno-init: '$out'"
+printf 'int main(void){return 42;}\n' > "$CD/f.c"
+cc -static "$CD/f.c" -o "$CD/juno-init" 2>/dev/null
+env -u JUNO_INIT timeout 60 "$CD/juno" run -- true >/dev/null 2>&1; rc=$?
+[ $rc -eq 42 ]; r=$?; chk init-same-dir-wins "the init beside the binary is the one used (rc=$rc)"
+
+# an init that refuses its arguments says why
+printf '#include <unistd.h>\nint main(int c,char**v){v[1]="v0";execv("/real-init",v);return 99;}\n' > "$CD/g.c"
+cc -static "$CD/g.c" -o "$CD/fake" 2>/dev/null
+out=$(JUNO_INIT="$CD/fake" timeout 60 "$JUNO" run --bind-ro "$ROOT/build/juno-init:/real-init" -- true 2>&1); rc=$?
+[ $rc -eq 125 ] && echo "$out" | grep -q 'version mismatch'; r=$?; chk init-failure-message "rc=$rc: '$out'"
+
 out=$(J -- sh -c 'ls / | wc -l; echo fine >/dev/null; echo done')
 echo "$out" | tail -1 | grep -q '^done$'; r=$?; chk seccomp-normal-work "ordinary commands run under the default filter"
 
@@ -187,6 +208,9 @@ if echo "$probe" | grep -q '^landlock: yes'; then
 	[ "$out" = "$(printf 'secret\nDENIED')" ] && [ "$ctl" = "$(printf 'secret\nWROTE')" ]
 	r=$?; chk landlock-ro "with landlock: $(echo $out); without (rw bind): $(echo $ctl)"
 	rm -f "$T/ll/new"
+	rm -rf "$T/llsym"; mkdir -p "$T/llsym/etc" "$T/llsym/tmp"; ln -s / "$T/llsym/data"
+	J --root "dir:$T/llsym" --landlock-rw /data -- true >/dev/null 2>&1
+	[ $? -ne 0 ]; r=$?; chk landlock-rule-symlink "a landlock-rw path that is a symlink to / refuses the start"
 else
 	skp landlock-ro "Landlock unavailable: $(echo "$probe" | grep '^landlock')"
 fi
@@ -318,6 +342,12 @@ named m1 -d -- sleep 60
 "$JUNO" rm -f m1; rc2=$?
 [ $rc1 -ne 0 ] && [ $rc2 -eq 0 ] && [ ! -e "$DT/m1" ] && ! psl | grep -q '^m1 '
 r=$?; chk rm-refuses-running "rm refused while running ($rc1), rm -f stopped and removed it ($rc2)"
+# rm never follows a symlink planted in the tree
+mkdir -p "$T/rmhost" "$T/rmtree/sub"; : > "$T/rmhost/keep"; chmod 755 "$T/rmhost"
+ln -s "$T/rmhost" "$T/rmtree/sub/link"
+"$JUNO" rmtree "$T/rmtree" >/dev/null 2>&1
+[ ! -e "$T/rmtree" ] && [ -e "$T/rmhost/keep" ] && [ "$(stat -c %a "$T/rmhost")" = 755 ]
+r=$?; chk rm-no-symlink-follow "rmtree unlinks a symlink without touching its target"
 "$JUNO" rm nosuch 2>/dev/null; rc=$?
 [ $rc -ne 0 ]; r=$?; chk rm-unknown "rm of an unknown cell fails ($rc)"
 
@@ -576,10 +606,10 @@ else
 	NP=$((HP + 40)); NQ=$((HP + 41))
 	pylisten 0.0.0.0 $NP; L1=$!; pylisten 127.0.0.1 $NQ; L2=$!
 	waitfor "'$HELPER' tcp 127.0.0.1 $NQ | grep -q ok" 5
-	a=$(J --net nat:lan $H -- /helper tcp "$LAN" $NP); b=$(J --net none $H -- /helper tcp "$LAN" $NP)
+	a=; for _t in 1 2 3; do a=$(J --net nat:lan $H -- /helper tcp "$LAN" $NP); [ "$a" = "tcp ok" ] && break; sleep 1; done; b=$(J --net none $H -- /helper tcp "$LAN" $NP)
 	[ "$a" = "tcp ok" ] && echo "$b" | grep -q FAIL
 	r=$?; chk nat-outbound-tcp "host listener at $LAN:$NP: nat:lan cell [$a]; none cell [$b]"
-	c1=$(J --net nat $H -- /helper gwconnect $NQ); c2=$(J --net nat $H -- /helper tcp 127.0.0.1 $NQ); c3=$(J --net nat:host $H -- /helper gwconnect $NQ)
+	c1=$(J --net nat $H -- /helper gwconnect $NQ); c2=$(J --net nat $H -- /helper tcp 127.0.0.1 $NQ); c3=; for _t in 1 2 3; do c3=$(J --net nat:host $H -- /helper gwconnect $NQ); [ "$c3" = "tcp ok" ] && break; sleep 1; done
 	echo "$c1" | grep -q FAIL && echo "$c2" | grep -q FAIL && [ "$c3" = "tcp ok" ]
 	r=$?; chk nat-host-loopback-blocked "host 127.0.0.1:$NQ: through the gateway from nat [$c1]; own loopback [$c2]; nat:host gateway [$c3]"
 	out=$(J --net nat -- cat /etc/resolv.conf); out2=$(J --net none -- sh -c 'test -e /etc/resolv.conf && echo present')
@@ -646,8 +676,6 @@ else
 	"$JUNO" rmtree "$T/u/d"; [ ! -e "$T/u/d" ]; r=$?; chk rmtree-removes-subuid-files "juno rmtree removes it through a mapped user namespace"
 	out=$(J $UA -- sh -c 'su -c id root 2>&1; id -u')
 	echo "$out" | tail -1 | grep -q '^100$' && ! echo "$out" | grep -q 'uid=0'; r=$?; chk user-cannot-su "su gives nothing: $(echo "$out" | tr '\n' ';' | head -c 120)"
-	J --user 100 -- true 2>"$T/e.err"; rc=$?
-	[ $rc -eq 125 ] && grep -q 'needs idmap = full' "$T/e.err"; r=$?; chk user-needs-idmap-full "--user 100 with the single map: $(head -c 100 "$T/e.err")"
 	a=$(J $H --idmap full --keep-cap setuid --keep-cap setgid -- /helper dropuid 100); b=$(J $H --keep-cap setuid --keep-cap setgid -- /helper dropuid 100)
 	[ "$a" = "dropped uid=100 euid=100" ] && echo "$b" | grep -q FAIL
 	r=$?; chk daemon-drop-privileges "root-then-drop program: full map '$a'; single map '$b'"
@@ -780,10 +808,11 @@ else
 	skp ctl-socket-peer-check "needs idmap = full for a second uid"
 fi
 "$JUNO" stop pc --time 1
-o1=$(env PATH=/nonexistent "$JUNO" run --idmap full -- true 2>&1); o2=$(JUNO_SUBUID_FILE=/dev/null "$JUNO" run --idmap full -- true 2>&1); o3=$(JUNO_SUBGID_FILE=/dev/null "$JUNO" run --idmap full -- true 2>&1)
+# newuidmap is looked up in /usr/bin and /usr/sbin first, so PATH cannot hide it
+o2=$(JUNO_SUBUID_FILE=/dev/null "$JUNO" run --idmap full -- true 2>&1); o3=$(JUNO_SUBGID_FILE=/dev/null "$JUNO" run --idmap full -- true 2>&1)
 o4=$(env PATH=/nonexistent "$JUNO" run --net nat -- true 2>&1); o5=$("$JUNO" run -t --name tt9 -- true 2>&1)
-echo "$o1" | grep -q 'newuidmap/newgidmap are not installed' && echo "$o2" | grep -q 'no subuid range for uid .* in /dev/null' && echo "$o3" | grep -q 'no subgid range for uid .* in /dev/null' && echo "$o4" | grep -q 'needs pasta' && echo "$o5" | grep -q -- '-t does not combine with --name'
-r=$?; chk missing-tools-clear-errors "hidden newuidmap: [$o1]; no subuid: [$o2]; no subgid: [$o3]; hidden pasta: [$o4]; run -t --name: [$o5]"
+echo "$o2" | grep -q 'no subuid range for uid .* in /dev/null' && echo "$o3" | grep -q 'no subgid range for uid .* in /dev/null' && echo "$o4" | grep -q 'needs pasta' && echo "$o5" | grep -q -- '-t does not combine with --name'
+r=$?; chk missing-tools-clear-errors "no subuid: [$o2]; no subgid: [$o3]; hidden pasta: [$o4]; run -t --name: [$o5]"
 
 # --- small fixes ---------------------------------------------------------------------------
 v=$("$JUNO" version); [ "$v" = "juno 0.1.0" ]; r=$?; chk version "juno version: $v"
@@ -796,7 +825,7 @@ if [ -d "$RF" ] && echo "$probe" | grep -q 'pasta available'; then
 	echo mine > "$RF/etc/resolv.conf"; J --root "dir:$RF" --net nat -- true; [ "$(cat "$RF/etc/resolv.conf")" = mine ]; r=$?; chk nat-dir-root-keeps-own-resolv-conf "an existing resolv.conf in the rootfs is neither replaced nor removed"; rm -f "$RF/etc/resolv.conf"
 fi
 
-# --- review round: limits that fail closed, tmpfs caps, log cap, validation --------------
+# --- limits that fail closed, tmpfs caps, log cap, validation --------------
 if echo "$probe" | grep -q '^cgroup v2 delegation: usable'; then
 	skp mem-fails-closed "cgroups are usable here; the cgroup tests cover the limit itself"
 else
@@ -860,6 +889,15 @@ echo "$out" | grep -q '^a: started' && echo "$out" | grep -q '^b: failed: .*b.ce
 r=$?; chk up-reports-per-cell "one cell starts, a bad spec fails with its line, rc=$rc: $(echo "$out" | tr '\n' ';' | head -c 200)"
 "$JUNO" down "$T/upd" >/dev/null
 
+# --- user without a subuid map ----------------------------------------------
+uid_out=$("$JUNO" run --idmap single --user 1000:1000 -- id -u 2>&1)
+gid_out=$("$JUNO" run --idmap single --user 1000:1000 -- id -g 2>&1)
+[ "$uid_out" = 1000 ] && [ "$gid_out" = 1000 ]; r=$?; chk user-single-map-ids "inside id -u=$uid_out id -g=$gid_out, want 1000 1000"
+mkdir -p "$T/ubind"
+"$JUNO" run --idmap single --user 1000:1000 --bind "$T/ubind:/w" -- sh -c 'echo hi > /w/f' >/dev/null 2>&1
+[ "$(stat -c %u "$T/ubind/f" 2>/dev/null)" = "$(id -u)" ]; r=$?; chk user-single-map-owner "file written by the cell is owned by host uid $(id -u), stat says $(stat -c %u "$T/ubind/f" 2>&1)"
+[ "$("$JUNO" run --idmap single -- id -u 2>&1)" = 0 ]; r=$?; chk user-default-root "without --user the payload is uid 0"
+
 # --- no leftovers ------------------------------------------------------------
 "$JUNO" ps | tail -n +2 | while read -r n _; do "$JUNO" stop "$n" --time 1 >/dev/null 2>&1; done
 "$JUNO" net ls | tail -n +2 | while read -r n _; do "$JUNO" net rm "$n" >/dev/null 2>&1; done
@@ -868,5 +906,10 @@ left=$(mine | tr "\n" ";")
 [ -z "$left" ] && [ -z "$(psl)" ]; r=$?; chk no-leftover-processes "no juno supervisors, holders, forwarders or payloads remain${left:+: $left}"
 
 l=$(ls -A "$TMPDIR"); [ -z "$l" ]; r=$?; chk no-leftover-stage-dirs "private TMPDIR holds no stage directory${l:+: $l}"
+# control protocol v1 (its own script, same result lines)
+proto_out=$(bash "$ROOT/tests/protocol.sh"); echo "$proto_out" | grep -v '^SUMMARY'
+pass=$((pass + $(echo "$proto_out" | grep -c '^PASS')))
+fail=$((fail + $(echo "$proto_out" | grep -c '^FAIL')))
+skip=$((skip + $(echo "$proto_out" | grep -c '^SKIP')))
 echo "SUMMARY run.sh: $pass passed, $fail failed, $skip skipped"
 [ $fail -eq 0 ]

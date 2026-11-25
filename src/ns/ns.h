@@ -30,6 +30,10 @@ struct ns_ctx {
 	struct ns_egress_rule { uint32_t addr; unsigned char plen, action; } egress_rules[48];
 	int egress_count;
 	int pivoted;
+	char *policytxt;		/* nesting cell: the policy its inner starts inherit */
+	char **pin_mnt;			/* per mount: checked canonical path of a rw source, NULL none */
+	unsigned char *dev_ok;		/* per mount: may keep device nodes */
+	char *pin_root;			/* checked dir root / overlay upper path */
 };
 
 #include <sys/syscall.h>
@@ -39,6 +43,7 @@ struct ns_ctx {
  * process may inherit held; the child path forks with the bare syscall. */
 static inline pid_t ns_rawfork(void) { return (pid_t)syscall(SYS_clone, SIGCHLD, 0, 0, 0, 0); }
 
+#define NS_INIT_PROTO "1"
 #define NS_INIT_IN_CELL "/dev/.juno-init"
 #define ERRMSG_MAX 300
 struct ns_err { int err; char step[ERRMSG_MAX]; };
@@ -50,8 +55,15 @@ size_t ns_vfmt(char *buf, size_t n, const char *fmt, va_list ap);
 void ns_die(struct ns_ctx *c, const char *fmt, ...) __attribute__((noreturn));
 
 int ns_write_idmap(pid_t pid, uid_t uid, gid_t gid);
+int ns_write_idmap_as(pid_t pid, uid_t uid, gid_t gid, uid_t inner_uid, gid_t inner_gid);
 int ns_write_idmap_full(pid_t pid, char *err, size_t elen);
+int ns_fork_mapped(int mode, int (*fn)(void *), void *arg, char *err, size_t elen);
 int ns_proxy_spawn(const juno_spec *s, int pidfd, juno_cell *cell);
+void ns_proxy_reply(int fd, const char *status);
+void ns_proxy_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+int ns_route_prepare(const juno_spec *s);
+/* 1 when the request was for /route/..., served (or refused) here; 0 to carry on as before */
+int ns_route_request(const juno_spec *s, int client, const char *head, size_t request_len, size_t head_len);
 int ns_init_find(char *out, size_t len);
 int ns_egress_plan(const juno_spec *s, struct ns_ctx *c);
 int ns_egress_apply(struct ns_ctx *c);

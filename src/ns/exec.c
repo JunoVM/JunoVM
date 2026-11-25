@@ -137,8 +137,9 @@ static int make_exec_spec(juno_cell *cell, char *const argv[], juno_spec *out)
 		out->keepcaps = 0;
 		out->nesting = 0;
 	}
-	if (out->user_set && (out->uid || out->gid) && !out->idmap_full) {
-		juno_seterr("exec: user %d:%d needs a cell with idmap = full", out->uid, out->gid);
+	if (out->user_set && (out->uid || out->gid) && !out->idmap_full &&
+	    !(cell->spec->user_set && out->uid == cell->spec->uid && out->gid == cell->spec->gid)) {
+		juno_seterr("exec: user %d:%d needs a cell with idmap = full or the same user", out->uid, out->gid);
 		return -EINVAL;
 	}
 	return 0;

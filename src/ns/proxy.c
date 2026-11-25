@@ -71,7 +71,7 @@ static int host_allowed(const char *host, int port)
 	return 0;
 }
 
-static void reply(int fd, const char *status)
+void ns_proxy_reply(int fd, const char *status)
 {
 	char msg[200];
 	int len = snprintf(msg, sizeof msg,
@@ -81,8 +81,7 @@ static void reply(int fd, const char *status)
 	(void)written;
 }
 
-static void log_line(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
-static void log_line(const char *fmt, ...)
+void ns_proxy_log(const char *fmt, ...)
 {
 	char msg[512];
 	va_list ap;
@@ -197,8 +196,8 @@ static char *read_request_head(int client, char *head, size_t *len)
 		ssize_t got;
 
 		if (*len >= HEAD_MAX) {
-			reply(client, "431 Request Header Fields Too Large");
-			log_line("proxy: denied (request head over %d bytes)\n", HEAD_MAX);
+			ns_proxy_reply(client, "431 Request Header Fields Too Large");
+			ns_proxy_log("proxy: denied (request head over %d bytes)\n", HEAD_MAX);
 			return NULL;
 		}
 		if (poll(&waiting, 1, HEAD_TIMEOUT_MS) <= 0)
@@ -222,22 +221,22 @@ static int parse_connect_line(int client, char *head, size_t head_len, char **ho
 
 	*eol = 0;
 	if (memchr(head, 0, eol - head)) {
-		reply(client, "400 Bad Request");
-		log_line("proxy: denied (malformed request line)\n");
+		ns_proxy_reply(client, "400 Bad Request");
+		ns_proxy_log("proxy: denied (malformed request line)\n");
 		return -1;
 	}
 	space1 = strchr(head, ' ');
 	space2 = space1 ? strchr(space1 + 1, ' ') : NULL;
 	if (!space1 || !space2 || strncmp(space2 + 1, "HTTP/1.", 7)) {
-		reply(client, "400 Bad Request");
-		log_line("proxy: denied (malformed request line)\n");
+		ns_proxy_reply(client, "400 Bad Request");
+		ns_proxy_log("proxy: denied (malformed request line)\n");
 		return -1;
 	}
 	*space1 = *space2 = 0;
 
 	if (strcmp(head, "CONNECT")) {
-		reply(client, "403 Forbidden");
-		log_line("proxy: %.20s denied (only CONNECT to allowlisted host:port pairs is proxied)\n", head);
+		ns_proxy_reply(client, "403 Forbidden");
+		ns_proxy_log("proxy: %.20s denied (only CONNECT to allowlisted host:port pairs is proxied)\n", head);
 		return -1;
 	}
 
@@ -246,8 +245,8 @@ static int parse_connect_line(int client, char *head, size_t head_len, char **ho
 	*port = colon ? strtol(colon + 1, &port_end, 10) : 0;
 	if (!colon || colon == target || *port_end || *port < 1 || *port > 65535 ||
 	    strlen(target) > TARGET_MAX) {
-		reply(client, "400 Bad Request");
-		log_line("proxy: denied (malformed CONNECT target)\n");
+		ns_proxy_reply(client, "400 Bad Request");
+		ns_proxy_log("proxy: denied (malformed CONNECT target)\n");
 		return -1;
 	}
 	*colon = 0;
@@ -259,8 +258,8 @@ static int parse_connect_line(int client, char *head, size_t head_len, char **ho
 	}
 	for (char *p = *host; *p; p++) {
 		if ((unsigned char)*p <= ' ' || *p == '/' || *p == '@') {
-			reply(client, "400 Bad Request");
-			log_line("proxy: denied (bad character in host)\n");
+			ns_proxy_reply(client, "400 Bad Request");
+			ns_proxy_log("proxy: denied (bad character in host)\n");
 			return -1;
 		}
 		*p = tolower((unsigned char)*p);
@@ -283,18 +282,20 @@ static void handle(int client)
 	if (!end)
 		return;
 	request_len = end + 4 - head;
+	if (ns_route_request(proxy_spec, client, head, request_len, head_len))
+		return;
 	if (parse_connect_line(client, head, request_len, &host, &port) < 0)
 		return;
 
 	if (!host_allowed(host, (int)port)) {
-		reply(client, "403 Forbidden");
-		log_line("proxy: CONNECT %.255s:%ld denied\n", host, port);
+		ns_proxy_reply(client, "403 Forbidden");
+		ns_proxy_log("proxy: CONNECT %.255s:%ld denied\n", host, port);
 		return;
 	}
 	upstream = connect_out(host, (int)port);
 	if (upstream < 0) {
-		reply(client, "502 Bad Gateway");
-		log_line("proxy: CONNECT %.255s:%ld allowed but the connection failed\n", host, port);
+		ns_proxy_reply(client, "502 Bad Gateway");
+		ns_proxy_log("proxy: CONNECT %.255s:%ld allowed but the connection failed\n", host, port);
 		return;
 	}
 	if (write(client, established, strlen(established)) < 0) {
@@ -303,7 +304,7 @@ static void handle(int client)
 	}
 
 	relay(client, upstream, head + request_len, head_len - request_len, &bytes_up, &bytes_down);
-	log_line("proxy: CONNECT %.255s:%ld allowed up=%lu down=%lu bytes\n", host, port, bytes_up, bytes_down);
+	ns_proxy_log("proxy: CONNECT %.255s:%ld allowed up=%lu down=%lu bytes\n", host, port, bytes_up, bytes_down);
 	close(upstream);
 }
 
@@ -376,8 +377,14 @@ int ns_proxy_spawn(const juno_spec *spec, int pidfd, juno_cell *cell)
 	int listen_fd;
 	pid_t helper, server;
 
-	if (!spec->nproxy)
+	if (!spec->nproxy && !spec->nroutes)
 		return 0;
+	if (spec->nroutes) {
+		int rc = ns_route_prepare(spec);
+
+		if (rc)
+			return rc;
+	}
 	if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pair) < 0)
 		return -errno;
 

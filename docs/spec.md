@@ -9,12 +9,17 @@ A spec is a text file of `key = value` lines. Blank lines and lines starting wit
 | `root` | `host-ro`, `dir:PATH`, `overlay`, `overlay:UPPER` | `host-ro` | no |
 | `layer` | lower directory of an overlay root (no `,` or `:` in the path) | none | yes |
 | `bind` / `bind-ro` | `SRC:DST` (DST absolute) | none | yes |
+| `bind-cow` | `SRC:DST[:UPPER]` (copy-on-write view of SRC, see cli.md) | none | yes |
 | `tmpfs` | `DST` | none | yes |
 | `net` | `none`, `host`, `shared:NAME`, `nat`, `nat:lan`, `nat:host` | `none` | no |
 | `egress-deny`, `egress-allow` | `ADDR[/N]` (nat egress policy) | none | yes |
 | `egress-proxy-allow` | `HOST:PORT`, host may start with `*.` | none | yes |
+| `egress-route` | `NAME=https://HOST[:PORT][/BASE]` | none | yes |
+| `egress-route-header` | `NAME:Header-Name=secret:SECRET` | none | yes |
+| `secret-source` | `file:DIR` or `env:PREFIX` | none | no |
 | `mem-fallback` | `rlimit` (accept `RLIMIT_AS` when no cgroup is usable), `none` | `none` | no |
 | `tmp-size`, `run-size`, `shm-size`, `tmpfs-size` | bytes, optional K/M/G suffix: `/tmp`, `/run`, `/dev/shm`, user `tmpfs` mounts | 256M, 64M, 64M, 256M | no |
+| `disk-max` | bytes; soft cap on the cell's uppers (root upper and cow uppers): when usage passes it the supervisor emits `disk_exceeded` and refuses new `exec` until usage drops; the payload is never killed. Checked when an exec ends and every 10 s. No kernel quota applies rootless | unset | no |
 | `log-max` | bytes; the log is rotated once when it passes this | 10M | no |
 | `publish` | `[A.B.C.D:]HOSTPORT:CELLPORT`, ports 1-65535; address default `127.0.0.1` | none | yes |
 | `hostname` | up to 64 characters | `juno` | no |
@@ -23,21 +28,133 @@ A spec is a text file of `key = value` lines. Blank lines and lines starting wit
 | `mem`, `pids`, `nofile`, `cpu-weight` | unsigned integer (decimal, `0x`, or octal with leading 0) | unset | no |
 | `timeout` | seconds, finite, 0 to 3e8 | unset | no |
 | `seccomp` | `default`, `strict`, `off` | `default` | no |
+| `apparmor` | profile name (1 to 255 characters, no whitespace) | none (the payload stays as it is) | no |
+| `apparmor-opt` | same value, skipped when AppArmor or the profile is absent | none | no |
 | `keep-cap` | capability name (`sys_admin`) or number 0-63 | none | yes |
 | `landlock-ro`, `landlock-rw` | path | none | yes |
 | `landlock-ro-opt`, `landlock-rw-opt` | same, ignored when the path does not exist | none | yes |
 | `init` | `tiny`, `none` | `tiny` | no |
 | `nesting` | `allow`, `deny` | `deny` | no |
+| `init-dumpable` | `yes`, `no` (`no` keeps the tiny init non-dumpable: the payload cannot ptrace it or read its `/proc` files; the `agent` preset sets `no`) | `yes` | no |
 | `compat32` | `yes`, `no` (x86_64 only) | `no` | no |
 | `idmap` | `full`, `single` | `single` | no |
 | `user` | `UID[:GID]` (0-65535) | unset (root) | no |
 | `restart` | `no`, `on-failure`, `always` | `no` | no |
 | `max-restarts` | 0 to 1000000 | 10 | no |
 | `preset` | `agent`, `service` | none | no |
+| `delegate` | `yes` gives a named cell a sub-broker at `/run/juno.sock` to start child cells (`delegation.md`); `delegate-max-cells`, `delegate-max-mem`, `delegate-max-pids`, `delegate-max-disk` set the quota | `no` | no |
 | `workspace`, `broker` | agent preset parameters (see below) | none | no |
+| `mask`, `mask-opt` | `PATH` (absolute, not `/`): hide it (see Masks); `mask-opt` skips a missing path | none | yes |
+| `snapshot-include` | `/cell/path`: the destination of a read-write `bind` that `juno snapshot` also copies (see snapshots.md) | none | yes |
+| `policy` | `FILE`: attach a policy (policy.md); can only tighten one already attached | none | yes |
 | `argv` | the command, shell-style words (`'single'`, `"double"`, backslash) | required | no |
 
 Unknown keys are an error with the line number (`FILE:LINE: unknown key 'x'`).
+
+## Backends
+
+Which keys each backend accepts. `refused` stops a start with an error naming the key; `caveat` is accepted with a limit given in the note; `n/a` means the key is resolved before the backend runs. `workspace` and `broker` only parameterize the `agent` preset.
+
+| key | ns | qemu | note |
+|---|---|---|---|
+| `backend` | yes | yes | selects the backend; default `ns` |
+| `qemu.arch` | no | yes | `x86_64` or `aarch64` |
+| `qemu.machine` | no | yes |  |
+| `qemu.kernel` | no | yes | required with `qemu.initrd` (direct kernel boot) |
+| `qemu.initrd` | no | yes |  |
+| `qemu.image` | no | yes | cannot combine with `root = dir:PATH` |
+| `qemu.share` | no | yes | `virtiofs` or `9p` |
+| `qemu.cpus` | no | yes |  |
+| `root` | yes | caveat | `host-ro` and `dir:PATH` map; `overlay` is refused (use `dir:PATH` or `qemu.image`); path may not contain a comma or newline |
+| `layer` | yes | refused | `root = overlay` is ns-only |
+| `bind` | yes | yes | shared into the guest; source may not contain a comma or newline |
+| `bind-ro` | yes | yes | as `bind`, read-only |
+| `bind-cow` | yes | refused | ns-only |
+| `tmpfs` | yes | yes | mounted by the guest init |
+| `net` | yes | caveat | `none` and `nat` map (user-mode); `host`, `shared` and `nat:lan`/`nat:host` are refused |
+| `egress-deny` | yes | refused | ns-only (pasta rules) |
+| `egress-allow` | yes | refused | ns-only (pasta rules) |
+| `egress-proxy-allow` | yes | refused | not supported yet |
+| `egress-route` | yes | refused | not supported yet |
+| `egress-route-header` | yes | refused | not supported yet |
+| `secret-source` | yes | refused | not supported yet |
+| `mem-fallback` | yes | refused | ns-only (no RLIMIT_AS fallback in a VM) |
+| `tmp-size` | yes | refused | ns-only |
+| `run-size` | yes | refused | ns-only |
+| `shm-size` | yes | refused | ns-only |
+| `tmpfs-size` | yes | refused | ns-only |
+| `disk-max` | yes | refused | ns-only for now (no guest disk meter) |
+| `log-max` | yes | yes | handled by the supervisor, same on both backends |
+| `publish` | yes | yes | becomes `hostfwd`; needs `net = nat` |
+| `hostname` | yes | yes | set by the guest init |
+| `env` | yes | yes | set by the guest init |
+| `cwd` | yes | yes | set by the guest init |
+| `mem` | yes | yes | becomes `-m` (minimum 64M) |
+| `pids` | yes | yes | enforced by the guest init |
+| `nofile` | yes | refused | ns-only |
+| `cpu-weight` | yes | refused | ns-only (use `qemu.cpus`) |
+| `timeout` | yes | yes | enforced by the host |
+| `seccomp` | yes | caveat | `default` and `off` are accepted and ignored (the VM is the boundary); `strict` is refused |
+| `apparmor` | yes | refused | a profile cannot confine a guest |
+| `apparmor-opt` | yes | caveat | accepted and ignored |
+| `keep-cap` | yes | refused | ns-only |
+| `landlock-ro` | yes | refused | rules cannot restrict a guest |
+| `landlock-rw` | yes | refused | rules cannot restrict a guest |
+| `landlock-ro-opt` | yes | refused | rules cannot restrict a guest |
+| `landlock-rw-opt` | yes | refused | rules cannot restrict a guest |
+| `init` | yes | caveat | `tiny` maps; `none` is refused (the guest always runs the init) |
+| `nesting` | yes | refused | ns-only |
+| `init-dumpable` | yes | refused | ns-only |
+| `compat32` | yes | refused | ns-only |
+| `idmap` | yes | caveat | `single` is accepted; `full` is refused |
+| `user` | yes | refused | the guest init runs as root |
+| `restart` | yes | yes | handled by the supervisor, same on both backends |
+| `max-restarts` | yes | yes | handled by the supervisor, same on both backends |
+| `preset` | yes | n/a | resolved before the backend |
+| `delegate` | yes | refused | ns-only |
+| `delegate-max-cells` | yes | refused | ns-only |
+| `delegate-max-mem` | yes | refused | ns-only |
+| `delegate-max-pids` | yes | refused | ns-only |
+| `delegate-max-disk` | yes | refused | ns-only |
+| `mask` | yes | refused | ns-only |
+| `mask-opt` | yes | refused | ns-only |
+| `snapshot-include` | yes | refused | ns-only |
+| `policy` | yes | n/a | resolved before the backend |
+| `policy-data` | yes | n/a | resolved before the backend |
+| `policy-root` | yes | n/a | resolved before the backend |
+| `preset-applied` | yes | n/a | resolved before the backend |
+| `parent` | yes | refused | ns-only |
+| `argv` | yes | yes | sent to the guest init |
+
+## AppArmor
+
+AppArmor is optional everywhere: with neither key a spec behaves exactly as before, on a host
+without AppArmor nothing changes, and the qemu backend never carries a profile into the guest.
+
+`apparmor = PROFILE` asks the payload to switch into PROFILE at exec: the cell writes
+`exec PROFILE` to `/proc/self/attr/apparmor/exec` (falling back to `/proc/self/attr/exec`) in one
+write, just before execve. The cell init execs with the switch pending and so does the payload,
+so the whole cell runs in the profile. `apparmor-opt = PROFILE` asks for the same switch but
+skips it silently when AppArmor is disabled or PROFILE is not loaded; `apparmor` fails the start
+with a message that names AppArmor instead.
+
+The write happens before `no_new_privs`, Landlock and the seccomp filter, so it needs no
+Landlock exception and no capability - the ordering is what makes it work in a cell whose rules
+deny writes to `/proc/self/attr/*`.
+
+A policy can require the switch for every cell it governs with `require-apparmor = PROFILE`
+(policy.md), and `juno probe` reports what the host has. The profiles are in `data/apparmor/`
+(security.md).
+
+## Masks
+
+`mask = PATH` makes a path look absent inside the cell. A directory gets an empty read-only tmpfs (mode 0555, 4 KiB, no suid/dev/exec) over it; any other file gets an empty read-only file bound over it. Masks are applied after every other mount (`bind`, `tmpfs`, the root's own mounts), so they win over all of them, and the host's contents are not reachable through `/proc/self/root`, `..` or the mask's parent. The cell cannot unmount a mask (no `CAP_SYS_ADMIN`; `umount` fails with `EPERM` under both `default` and `strict` seccomp) and cannot remove or rename a masked file (`EBUSY`). Masking inside a writable `bind` hides the subtree for the cell only; the host directory is not written.
+
+The path is walked one component at a time with `O_NOFOLLOW`, like every other mount target: a symlink anywhere in it (`/bin` is one on a usual host-ro root), `.` or `..` makes the start fail, so mask the real path (`/usr/bin/x`). A missing path is an error naming it; `mask-opt` (the `-opt` spelling used by `landlock-*-opt`) skips it silently. `/` cannot be masked. Works with every root kind. Spec files saved by named cells keep the lines as written.
+
+A mask hides a path, not the object behind it: another mount of the same directory or file, or a hard link to it, stays visible at its own path.
+
+The saved spec also carries two bookkeeping keys: `preset-applied = NAME` (which preset the option list came from; the preset is not applied again) and `policy-data = TEXT` (the attached policy, so a saved spec stays under it).
 
 ## Presets
 
@@ -47,10 +164,13 @@ Presets are ordinary option lists applied first; anything after them overrides.
 ```
 root = host-ro        net = none          seccomp = strict     nesting = deny
 pids = 256            nofile = 1024       env = HOME=/work
+apparmor-opt = juno-cell
 landlock-ro = /
 landlock-rw-opt = /tmp, /dev/null, /dev/zero, /dev/full, /dev/random, /dev/urandom
 mem = 2147483648      (the start is refused when no delegated cgroup is usable, unless mem-fallback = rlimit)
 ```
+`apparmor-opt` is the optional form: an agent cell is confined by `juno-cell` when the host has
+that profile and is exactly the cell it was before when it does not.
 `workspace = DIR` adds `bind = DIR:/work`, `cwd = /work`, `landlock-rw = /work`. `broker = SOCK` adds `bind = SOCK:/run/broker.sock`.
 
 `service` sets `restart = on-failure`, `seccomp = default`, `idmap = full` if newuidmap and a subuid range exist (else `single`), `net = nat` if `pasta` is in PATH (else `none`).

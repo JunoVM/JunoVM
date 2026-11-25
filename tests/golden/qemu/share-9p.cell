@@ -1,0 +1,8 @@
+backend = qemu
+qemu.kernel = /boot/vmlinuz
+qemu.initrd = /boot/juno-initrd.img
+qemu.arch = x86_64
+qemu.share = 9p
+root = dir:/srv/rootfs
+bind-ro = /srv/data:/data
+argv = /bin/true

@@ -1,0 +1,72 @@
+#!/bin/bash
+# Copyright 2026, Dario Casalinuovo.
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# qemu backend: generated command lines against tests/golden/qemu/*.argv, and spec validation.
+# Nothing here starts an emulator; only the printed argv is compared.
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+G=$ROOT/tests/golden/qemu
+
+for cell in "$G"/*.cell; do
+	n=$(basename "$cell" .cell)
+	"$JUNO" run --spec "$cell" --dry-run --quiet > "$T/$n.out" 2> "$T/$n.err"
+	if diff -u "$G/$n.argv" "$T/$n.out" > "$T/$n.diff"; then
+		ok "golden-$n" "generated argv matches $n.argv"
+	else
+		bad "golden-$n" "argv differs: $(head -c 300 "$T/$n.diff" | tr '\n' ' ')"
+	fi
+done
+
+# rejection: OPTIONS... | expected message fragment
+reject() {
+	local name=$1 want=$2; shift 2
+	local err
+	err=$("$JUNO" run --backend qemu --qemu.kernel /k --qemu.initrd /i --dry-run --quiet "$@" -- /bin/true 2>&1 >/dev/null); r=$?
+	if [ $r -ne 0 ] && case $err in *"$want"*) true;; *) false;; esac; then
+		ok "reject-$name" "refused: $(echo "$err" | head -1)"
+	else
+		bad "reject-$name" "rc=$r, wanted '$want' in: $err"
+	fi
+}
+reject keep-cap "'keep-cap' is ns-only" --keep-cap net_raw
+reject landlock "landlock" --landlock-ro /tmp
+reject seccomp-strict "seccomp = strict" --seccomp strict
+reject idmap "idmap = full" --idmap full
+reject user "'user' is ns-only" --user 1000
+reject nesting "'nesting' is ns-only" --nesting
+reject init-none "init = none" --init none
+reject nofile "'nofile' is ns-only" --nofile 100
+reject cpu-weight "cpu-weight" --cpu-weight 100
+reject mask "'mask' is ns-only" --mask /etc
+reject overlay "root = overlay" --root overlay
+reject net-host "net = host" --net host
+reject nat-lan "nat:lan" --net nat:lan
+reject egress "egress-deny" --net nat --egress-deny 10.0.0.0/8
+reject publish-no-nat "needs net = nat" --publish 8080:80
+reject delegate "'delegate' is ns-only" --delegate
+reject comma-bind "comma" --bind /a,b:/x
+reject image-with-dir "qemu.image" --qemu.image /i.qcow2 --root dir:/r
+reject bad-backend "bad value for 'backend'" --backend vmware
+reject bad-cpus "bad value" --qemu.cpus 0
+reject bad-machine "bad value" --qemu.machine 'a,b'
+
+# no kernel: a clear error
+err=$("$JUNO" run --backend qemu --dry-run --quiet -- /bin/true 2>&1 >/dev/null)
+case $err in *"qemu.kernel and qemu.initrd are required"*) ok need-kernel "$err";; *) bad need-kernel "$err";; esac
+
+# ns refuses qemu keys; dry-run is qemu only; a real start is refused
+err=$("$JUNO" run --qemu.cpus 2 -- /bin/true 2>&1 >/dev/null)
+case $err in *"belongs to the qemu backend"*) ok ns-refuses-qemu-key "$err";; *) bad ns-refuses-qemu-key "$err";; esac
+err=$("$JUNO" run --dry-run -- /bin/true 2>&1 >/dev/null)
+case $err in *"no dry run"*) ok ns-no-dry-run "$err";; *) bad ns-no-dry-run "$err";; esac
+err=$("$JUNO" run --backend qemu --qemu.kernel /k --qemu.initrd /i --quiet -- /bin/true 2>&1 >/dev/null)
+case $err in *"not implemented"*) ok qemu-start-refused "$err";; *) bad qemu-start-refused "$err";; esac
+
+# probe lists caveats; the report is on stderr for run, stdout stays pure argv
+"$JUNO" probe --backend qemu | grep -q '^caveat: ' ; r=$?; chk probe-caveats "probe --backend qemu lists caveats"
+"$JUNO" run --spec "$G/minimal.cell" --dry-run 2>&1 >/dev/null | grep -q '^caveat: '; r=$?; chk caveats-on-stderr "dry-run prints caveats unless --quiet"
+"$JUNO" run --spec "$G/minimal.cell" --dry-run --quiet 2>&1 >/dev/null | grep -q caveat; [ $? -ne 0 ]; r=$?; chk quiet-silences "--quiet prints no caveats"
+
+# saved spec round trip keeps backend and qemu keys
+"$JUNO" run --spec "$G/image-root.cell" --dry-run --quiet >/dev/null && grep -q 'qemu.image' "$G/image-root.cell"; r=$?; chk spec-keys "spec file keys load"
+
+summary qemu_dryrun.sh

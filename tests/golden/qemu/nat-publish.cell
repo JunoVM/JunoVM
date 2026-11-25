@@ -1,0 +1,8 @@
+backend = qemu
+qemu.kernel = /boot/vmlinuz
+qemu.initrd = /boot/juno-initrd.img
+qemu.arch = x86_64
+net = nat
+publish = 8080:80
+publish = 10.0.0.5:2222:22
+argv = /usr/sbin/sshd -D

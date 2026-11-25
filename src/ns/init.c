@@ -94,10 +94,11 @@ void ns_exec_payload(struct ns_ctx *ctx)
 int ns_run(struct ns_ctx *ctx)
 {
 	sigset_t all_signals, old_mask;
-	char pid_arg[16], timeout_arg[24], tmofd_arg[16];
-	char *init_argv[] = { "juno-init", pid_arg, timeout_arg, tmofd_arg, NULL };
+	char pid_arg[16], timeout_arg[24], tmofd_arg[16], dump_arg[4];
+	char *init_argv[] = { "juno-init", "v" NS_INIT_PROTO, pid_arg, timeout_arg, tmofd_arg, dump_arg, NULL };
 	char *init_envp[] = { NULL };
 	long long timeout_ms = 0;
+	int nodump;
 	pid_t payload;
 
 	if (ctx->spec->init == JUNO_INIT_NONE)
@@ -128,13 +129,13 @@ int ns_run(struct ns_ctx *ctx)
 	ns_fmt(timeout_arg, sizeof timeout_arg, "%d", (int)timeout_ms);
 	ns_fmt(tmofd_arg, sizeof tmofd_arg, "%d", ctx->tmofd);
 
+	nodump = ctx->spec->init_nodump ||
+		 (ctx->spec->seccomp == JUNO_SECCOMP_STRICT && !ctx->spec->init_dump_set);
+	ns_fmt(dump_arg, sizeof dump_arg, "%d", nodump ? 0 : 1);
+
 	execve(NS_INIT_IN_CELL, init_argv, init_envp);
 	ns_die(ctx, "exec the cell init %s", NS_INIT_IN_CELL);
 }
-
-#ifndef JUNO_INIT_DEFAULT
-#define JUNO_INIT_DEFAULT "/usr/local/libexec/juno/juno-init"
-#endif
 
 static int usable(const char *path)
 {
@@ -165,8 +166,29 @@ static int find_beside_binary(char *out, size_t len)
 	return 0;
 }
 
-/* Where the cell init image lives: JUNO_INIT (tests, odd installs), the path compiled in,
- * then libexec next to the running binary and the usual prefixes. */
+/* the directory of the running binary (a build tree or a copied pair) */
+static int find_same_dir(char *out, size_t len)
+{
+	char exe[500], candidate[600];
+	ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
+	char *slash;
+
+	if (n <= 0)
+		return -ENOENT;
+	exe[n] = 0;
+	slash = strrchr(exe, '/');
+	if (!slash)
+		return -ENOENT;
+	*slash = 0;
+	snprintf(candidate, sizeof candidate, "%s/juno-init", exe);
+	if (!usable(candidate))
+		return -ENOENT;
+	snprintf(out, len, "%s", candidate);
+	return 0;
+}
+
+/* Where the cell init image lives: JUNO_INIT (tests, odd installs), the directory of the
+ * running binary, libexec beside it, then the usual prefixes. */
 int ns_init_find(char *out, size_t len)
 {
 	/* inside a nesting cell the outer cell's own init is the one to hand on */
@@ -180,8 +202,7 @@ int ns_init_find(char *out, size_t len)
 		return usable(out) ? 0 : -ENOENT;
 	}
 
-	snprintf(out, len, "%s", JUNO_INIT_DEFAULT);
-	if (usable(out))
+	if (find_same_dir(out, len) == 0)
 		return 0;
 	if (find_beside_binary(out, len) == 0)
 		return 0;

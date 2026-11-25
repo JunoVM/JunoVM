@@ -90,7 +90,7 @@ static void put_quoted(FILE *fp, const char *arg)
 	fputc('\'', fp);
 }
 
-static int parse_number(const char *value, uint64_t *out)
+int juno_parse_number(const char *value, uint64_t *out)
 {
 	char *end;
 
@@ -102,7 +102,7 @@ static int parse_number(const char *value, uint64_t *out)
 }
 
 /* bytes, with an optional K, M or G suffix */
-static int parse_size(const char *value, uint64_t *out)
+int juno_parse_size(const char *value, uint64_t *out)
 {
 	unsigned long long number, multiplier = 1;
 	char *end;
@@ -144,6 +144,25 @@ static int split_bind(juno_spec *spec, const char *arg, unsigned flags)
 	return rc;
 }
 
+static int opt_bind_cow(juno_spec *spec, const char *value)
+{
+	char *copy = strdup(value), *dst, *upper;
+	int rc = -EINVAL;
+
+	if (!copy)
+		return -ENOMEM;
+	dst = strchr(copy, ':');
+	if (dst) {
+		*dst++ = 0;
+		upper = strchr(dst, ':');
+		if (upper)
+			*upper++ = 0;
+		rc = juno_spec_add_cow(spec, copy, dst, upper && *upper ? upper : NULL);
+	}
+	free(copy);
+	return rc;
+}
+
 /* One handler per spec key; each returns 0 or -errno and the caller reports the bad value. */
 
 static int opt_root(juno_spec *spec, const char *value)
@@ -168,6 +187,45 @@ static int opt_tmpfs(juno_spec *spec, const char *value)
 	return juno_spec_add_mount(spec, JUNO_MOUNT_TMPFS, NULL, value, 0);
 }
 
+static int opt_mask(juno_spec *spec, const char *value) { return juno_spec_add_mask(spec, value, 0); }
+static int opt_mask_opt(juno_spec *spec, const char *value) { return juno_spec_add_mask(spec, value, JUNO_MASK_OPTIONAL); }
+static int opt_policy(juno_spec *spec, const char *value) { return juno_spec_set_policy(spec, value); }
+
+/* what juno_spec_save writes: the policy itself, so it travels with the spec and cannot go stale */
+static int opt_policy_data(juno_spec *spec, const char *value)
+{
+	struct juno_policy *p;
+	int rc = juno_policy_parse_text(value, "policy", &p);
+
+	if (rc)
+		return rc;
+	if (!spec->policy_root[0])
+		juno_policy_root_id(p, spec->policy_root);
+	rc = juno_policy_tighten(&spec->policy, p);
+	juno_policy_free(p);
+	return rc;
+}
+
+static int opt_policy_root(juno_spec *spec, const char *value)
+{
+	if (strlen(value) != JUNO_POLICY_ID_LEN - 1 || strspn(value, "0123456789abcdef") != strlen(value))
+		return -EINVAL;
+	memcpy(spec->policy_root, value, JUNO_POLICY_ID_LEN);
+	return 0;
+}
+
+/* records which preset the option list came from; the preset itself is not applied again */
+static int opt_preset_applied(juno_spec *spec, const char *value)
+{
+	char *copy = strdup(value);
+
+	if (!copy)
+		return -ENOMEM;
+	free(spec->preset_used);
+	spec->preset_used = copy;
+	return 0;
+}
+
 static int opt_net(juno_spec *spec, const char *value)
 {
 	if (!strcmp(value, "none"))
@@ -185,7 +243,18 @@ static int opt_net(juno_spec *spec, const char *value)
 	return -EINVAL;
 }
 
+static int opt_backend(juno_spec *spec, const char *value) { return juno_spec_set_backend(spec, value); }
+#define QOPT(n, which) static int n(juno_spec *spec, const char *value) { return juno_qemu_set_opt(spec, which, value); }
+QOPT(opt_q_arch, QO_ARCH) QOPT(opt_q_machine, QO_MACHINE) QOPT(opt_q_kernel, QO_KERNEL)
+QOPT(opt_q_initrd, QO_INITRD) QOPT(opt_q_image, QO_IMAGE) QOPT(opt_q_share, QO_SHARE) QOPT(opt_q_cpus, QO_CPUS)
+
 static int opt_hostname(juno_spec *spec, const char *value) { return juno_spec_set_hostname(spec, value); }
+
+static int opt_apparmor(juno_spec *spec, const char *value) { return juno_spec_set_apparmor(spec, value, 0); }
+static int opt_apparmor_opt(juno_spec *spec, const char *value)
+{
+	return juno_spec_set_apparmor(spec, value, JUNO_APPARMOR_OPTIONAL);
+}
 
 static int opt_env(juno_spec *spec, const char *value)
 {
@@ -206,7 +275,7 @@ static int opt_cwd(juno_spec *spec, const char *value) { return juno_spec_set_cw
 static int set_numeric_limit(juno_spec *spec, int which, const char *value)
 {
 	uint64_t number;
-	int rc = parse_number(value, &number);
+	int rc = juno_parse_number(value, &number);
 
 	return rc ?: juno_spec_set_limit(spec, which, number);
 }
@@ -214,6 +283,14 @@ static int set_numeric_limit(juno_spec *spec, int which, const char *value)
 static int opt_mem(juno_spec *spec, const char *value) { return set_numeric_limit(spec, JUNO_LIMIT_MEMORY, value); }
 static int opt_pids(juno_spec *spec, const char *value) { return set_numeric_limit(spec, JUNO_LIMIT_PIDS, value); }
 static int opt_nofile(juno_spec *spec, const char *value) { return set_numeric_limit(spec, JUNO_LIMIT_NOFILE, value); }
+static int opt_disk_max(juno_spec *spec, const char *value)
+{
+	uint64_t bytes;
+	int rc = juno_parse_size(value, &bytes);
+
+	return rc || !bytes ? -EINVAL : juno_spec_set_limit(spec, JUNO_LIMIT_DISK, bytes);
+}
+
 static int opt_cpu_weight(juno_spec *spec, const char *value)
 {
 	return set_numeric_limit(spec, JUNO_LIMIT_CPU_WEIGHT, value);
@@ -279,15 +356,19 @@ static int opt_mem_fallback(juno_spec *spec, const char *value)
 	return 0;
 }
 
-static int opt_tmp_size(juno_spec *spec, const char *value) { return parse_size(value, &spec->tmp_size); }
-static int opt_run_size(juno_spec *spec, const char *value) { return parse_size(value, &spec->run_size); }
-static int opt_shm_size(juno_spec *spec, const char *value) { return parse_size(value, &spec->shm_size); }
-static int opt_tmpfs_size(juno_spec *spec, const char *value) { return parse_size(value, &spec->tmpfs_size); }
-static int opt_log_max(juno_spec *spec, const char *value) { return parse_size(value, &spec->log_max); }
+static int opt_tmp_size(juno_spec *spec, const char *value) { return juno_parse_size(value, &spec->tmp_size); }
+static int opt_run_size(juno_spec *spec, const char *value) { return juno_parse_size(value, &spec->run_size); }
+static int opt_shm_size(juno_spec *spec, const char *value) { return juno_parse_size(value, &spec->shm_size); }
+static int opt_tmpfs_size(juno_spec *spec, const char *value) { return juno_parse_size(value, &spec->tmpfs_size); }
+static int opt_log_max(juno_spec *spec, const char *value) { return juno_parse_size(value, &spec->log_max); }
 
 static int opt_egress_deny(juno_spec *spec, const char *value) { return juno_spec_add_egress(spec, 0, value); }
 static int opt_egress_allow(juno_spec *spec, const char *value) { return juno_spec_add_egress(spec, 1, value); }
 static int opt_proxy_allow(juno_spec *spec, const char *value) { return juno_spec_add_proxy_allow(spec, value); }
+
+static int opt_route(juno_spec *spec, const char *value) { return juno_spec_add_route(spec, value); }
+static int opt_route_header(juno_spec *spec, const char *value) { return juno_spec_add_route_header(spec, value); }
+static int opt_secret_source(juno_spec *spec, const char *value) { return juno_spec_set_secret_source(spec, value); }
 
 static int opt_idmap(juno_spec *spec, const char *value)
 {
@@ -330,6 +411,15 @@ static int opt_init(juno_spec *spec, const char *value)
 	return -EINVAL;
 }
 
+static int opt_init_dumpable(juno_spec *spec, const char *value)
+{
+	if (!strcmp(value, "yes"))
+		return juno_spec_set_init_dumpable(spec, 1);
+	if (!strcmp(value, "no"))
+		return juno_spec_set_init_dumpable(spec, 0);
+	return -EINVAL;
+}
+
 static int opt_nesting(juno_spec *spec, const char *value)
 {
 	if (!strcmp(value, "allow"))
@@ -365,9 +455,74 @@ static int opt_max_restarts(juno_spec *spec, const char *value)
 {
 	uint64_t number;
 
-	if (parse_number(value, &number) || number > MAX_RESTARTS_LIMIT)
+	if (juno_parse_number(value, &number) || number > MAX_RESTARTS_LIMIT)
 		return -EINVAL;
 	return juno_spec_set_restart(spec, spec->restart, (int)number);
+}
+
+/* snapshot-include = /cell/path: must name an rw bind destination when a snapshot is taken */
+static int opt_snapshot_include(juno_spec *spec, const char *value)
+{
+	size_t len = strlen(value);
+	char *copy;
+
+	if (value[0] != '/' || len < 2 || len > 4096 || strstr(value, "/../") || strstr(value, "/./") ||
+	    (len >= 3 && !strcmp(value + len - 3, "/..")) || (len >= 2 && !strcmp(value + len - 2, "/.")))
+		return -EINVAL;
+	for (int i = 0; i < spec->nsnap_inc; i++) {
+		if (!strcmp(spec->snap_inc[i], value))
+			return 0;
+	}
+	copy = strdup(value);
+	if (!copy)
+		return -ENOMEM;
+	return juno_append(&spec->snap_inc, &spec->nsnap_inc, copy) ? -ENOMEM : 0;
+}
+
+static int opt_delegate(juno_spec *spec, const char *value)
+{
+	if (!strcmp(value, "yes"))
+		spec->delegate = true;
+	else if (!strcmp(value, "no"))
+		spec->delegate = false;
+	else
+		return -EINVAL;
+	return 0;
+}
+
+static int opt_deleg_cells(juno_spec *spec, const char *value)
+{
+	return juno_parse_number(value, &spec->deleg_cells) || !spec->deleg_cells ? -EINVAL : 0;
+}
+
+static int opt_deleg_mem(juno_spec *spec, const char *value)
+{
+	return juno_parse_size(value, &spec->deleg_mem) || !spec->deleg_mem ? -EINVAL : 0;
+}
+
+static int opt_deleg_disk(juno_spec *spec, const char *value)
+{
+	return juno_parse_size(value, &spec->deleg_disk) || !spec->deleg_disk ? -EINVAL : 0;
+}
+
+static int opt_deleg_pids(juno_spec *spec, const char *value)
+{
+	return juno_parse_number(value, &spec->deleg_pids) || !spec->deleg_pids ? -EINVAL : 0;
+}
+
+/* set by the host when a cell starts a child through its sub-broker; the broker refuses it from a cell */
+static int opt_parent(juno_spec *spec, const char *value)
+{
+	char *copy;
+
+	if (!juno_valid_name(value))
+		return -EINVAL;
+	copy = strdup(value);
+	if (!copy)
+		return -ENOMEM;
+	free(spec->parent);
+	spec->parent = copy;
+	return 0;
 }
 
 static int opt_argv(juno_spec *spec, const char *value)
@@ -389,19 +544,31 @@ static const struct spec_option {
 	const char *key;
 	int (*handler)(juno_spec *spec, const char *value);
 } spec_options[] = {
+	{ "backend", opt_backend }, { "qemu.arch", opt_q_arch }, { "qemu.machine", opt_q_machine },
+	{ "qemu.kernel", opt_q_kernel }, { "qemu.initrd", opt_q_initrd }, { "qemu.image", opt_q_image },
+	{ "qemu.share", opt_q_share }, { "qemu.cpus", opt_q_cpus },
 	{ "root", opt_root }, { "layer", opt_layer }, { "bind", opt_bind }, { "bind-ro", opt_bind_ro },
+	{ "bind-cow", opt_bind_cow },
 	{ "tmpfs", opt_tmpfs }, { "net", opt_net }, { "hostname", opt_hostname }, { "env", opt_env },
-	{ "cwd", opt_cwd }, { "mem", opt_mem }, { "pids", opt_pids }, { "nofile", opt_nofile },
+	{ "apparmor", opt_apparmor }, { "apparmor-opt", opt_apparmor_opt },
+	{ "disk-max", opt_disk_max }, { "cwd", opt_cwd }, { "mem", opt_mem }, { "pids", opt_pids }, { "nofile", opt_nofile },
 	{ "cpu-weight", opt_cpu_weight }, { "timeout", opt_timeout }, { "seccomp", opt_seccomp },
 	{ "keep-cap", opt_keep_cap }, { "landlock-ro", opt_landlock_ro }, { "landlock-rw", opt_landlock_rw },
 	{ "landlock-ro-opt", opt_landlock_ro_opt }, { "landlock-rw-opt", opt_landlock_rw_opt },
 	{ "mem-fallback", opt_mem_fallback }, { "tmp-size", opt_tmp_size }, { "run-size", opt_run_size },
 	{ "shm-size", opt_shm_size }, { "tmpfs-size", opt_tmpfs_size }, { "log-max", opt_log_max },
 	{ "egress-deny", opt_egress_deny }, { "egress-allow", opt_egress_allow },
-	{ "egress-proxy-allow", opt_proxy_allow }, { "idmap", opt_idmap }, { "user", opt_user },
-	{ "preset", opt_preset }, { "init", opt_init }, { "nesting", opt_nesting },
+	{ "egress-proxy-allow", opt_proxy_allow },
+	{ "egress-route", opt_route }, { "egress-route-header", opt_route_header },
+	{ "secret-source", opt_secret_source }, { "idmap", opt_idmap }, { "user", opt_user },
+	{ "preset", opt_preset }, { "init", opt_init }, { "nesting", opt_nesting }, { "init-dumpable", opt_init_dumpable },
 	{ "compat32", opt_compat32 }, { "publish", opt_publish }, { "restart", opt_restart },
-	{ "max-restarts", opt_max_restarts }, { "argv", opt_argv },
+	{ "max-restarts", opt_max_restarts }, { "argv", opt_argv }, { "mask", opt_mask },
+	{ "mask-opt", opt_mask_opt }, { "policy", opt_policy }, { "policy-data", opt_policy_data },
+	{ "policy-root", opt_policy_root },
+	{ "preset-applied", opt_preset_applied }, { "snapshot-include", opt_snapshot_include },
+	{ "delegate", opt_delegate }, { "delegate-max-cells", opt_deleg_cells },
+	{ "delegate-max-mem", opt_deleg_mem }, { "delegate-max-pids", opt_deleg_pids }, { "delegate-max-disk", opt_deleg_disk }, { "parent", opt_parent },
 };
 
 int juno_spec_set_option(juno_spec *spec, const char *key, const char *value)
@@ -467,16 +634,13 @@ static void unescape(char *value)
 	*out = 0;
 }
 
-int juno_spec_read(FILE *fp, const char *label, juno_spec **out)
+/* Reads "key = value" lines; each pair goes to fn, a nonzero return stops with FILE:LINE: message. */
+int juno_kv_read(FILE *fp, const char *label, int (*fn)(void *ud, const char *key, const char *value), void *ud)
 {
 	char *line = NULL;
 	size_t cap = 0;
 	ssize_t got;
 	int line_no = 0, rc = 0;
-	juno_spec *spec = juno_spec_new();
-
-	if (!spec)
-		return -ENOMEM;
 
 	while ((got = getline(&line, &cap, fp)) >= 0) {
 		char *key, *equals, *key_end, *value, *end;
@@ -519,7 +683,7 @@ int juno_spec_read(FILE *fp, const char *label, juno_spec **out)
 		}
 
 		unescape(value);
-		if (juno_spec_set_option(spec, key, value)) {
+		if (fn(ud, key, value)) {
 			snprintf(option_error, sizeof option_error, "%s", juno_error());
 			juno_seterr("%s:%d: %s", label, line_no, option_error);
 			rc = -EINVAL;
@@ -527,7 +691,22 @@ int juno_spec_read(FILE *fp, const char *label, juno_spec **out)
 		}
 	}
 	free(line);
+	return rc;
+}
 
+static int spec_kv(void *ud, const char *key, const char *value)
+{
+	return juno_spec_set_option(ud, key, value);
+}
+
+int juno_spec_read(FILE *fp, const char *label, juno_spec **out)
+{
+	juno_spec *spec = juno_spec_new();
+	int rc;
+
+	if (!spec)
+		return -ENOMEM;
+	rc = juno_kv_read(fp, label, spec_kv, spec);
 	if (rc) {
 		juno_spec_free(spec);
 		return rc;
@@ -571,7 +750,7 @@ static void put_escaped(FILE *fp, const char *value)
 	}
 }
 
-static void put_key_value(FILE *fp, const char *key, const char *value)
+void juno_put_key_value(FILE *fp, const char *key, const char *value)
 {
 	fprintf(fp, "%s = ", key);
 	put_escaped(fp, value);
@@ -598,13 +777,31 @@ static void write_root(const juno_spec *spec, FILE *fp)
 static void write_mounts(const juno_spec *spec, FILE *fp)
 {
 	for (int i = 0; i < spec->nlayers; i++)
-		put_key_value(fp, "layer", spec->layers[i]);
+		juno_put_key_value(fp, "layer", spec->layers[i]);
 
 	for (int i = 0; i < spec->nmounts; i++) {
 		const struct juno_mount *mount = &spec->mounts[i];
 
+		if (mount->flags & JUNO_MNT_INTERNAL)
+			continue;
 		if (mount->kind == JUNO_MOUNT_TMPFS) {
-			put_key_value(fp, "tmpfs", mount->dst);
+			juno_put_key_value(fp, "tmpfs", mount->dst);
+			continue;
+		}
+		if (mount->kind == JUNO_MOUNT_MASK) {
+			juno_put_key_value(fp, mount->flags & JUNO_MNT_OPT ? "mask-opt" : "mask", mount->dst);
+			continue;
+		}
+		if (mount->kind == JUNO_MOUNT_COW) {
+			fputs("bind-cow = ", fp);
+			put_escaped(fp, mount->lower);
+			fputc(':', fp);
+			put_escaped(fp, mount->dst);
+			if (mount->src) {
+				fputc(':', fp);
+				put_escaped(fp, mount->src);
+			}
+			fputc('\n', fp);
 			continue;
 		}
 		fprintf(fp, "%s = ", mount->flags & JUNO_MNT_RO ? "bind-ro" : "bind");
@@ -632,7 +829,7 @@ static void write_limits(const juno_spec *spec, FILE *fp)
 {
 	static const struct { int id; const char *key; } limits[] = {
 		{ JUNO_LIMIT_MEMORY, "mem" }, { JUNO_LIMIT_PIDS, "pids" }, { JUNO_LIMIT_NOFILE, "nofile" },
-		{ JUNO_LIMIT_CPU_WEIGHT, "cpu-weight" },
+		{ JUNO_LIMIT_CPU_WEIGHT, "cpu-weight" }, { JUNO_LIMIT_DISK, "disk-max" },
 	};
 
 	for (size_t i = 0; i < sizeof limits / sizeof *limits; i++) {
@@ -673,7 +870,7 @@ static void write_argv(const juno_spec *spec, FILE *fp)
 		put_quoted(mem, *arg);
 	}
 	fclose(mem);
-	put_key_value(fp, "argv", text);
+	juno_put_key_value(fp, "argv", text);
 	free(text);
 }
 
@@ -682,15 +879,25 @@ int juno_spec_write(const juno_spec *spec, FILE *fp)
 	static const char *const seccomp_names[] = { "default", "strict", "off" };
 	char key[64];
 
+	if (strcmp(spec->backend, "ns"))
+		juno_put_key_value(fp, "backend", spec->backend);
+	for (int i = 0; i < QO_MAX; i++) {
+		if (spec->qemu_opt[i])
+			juno_put_key_value(fp, juno_qemu_keys[i], spec->qemu_opt[i]);
+	}
+	if (spec->preset_used)
+		juno_put_key_value(fp, "preset-applied", spec->preset_used);
 	write_root(spec, fp);
 	write_mounts(spec, fp);
 	write_net(spec, fp);
 	if (spec->hostname)
-		put_key_value(fp, "hostname", spec->hostname);
+		juno_put_key_value(fp, "hostname", spec->hostname);
+	if (spec->apparmor)
+		juno_put_key_value(fp, spec->apparmor_opt ? "apparmor-opt" : "apparmor", spec->apparmor);
 	for (int i = 0; i < spec->nenv; i++)
-		put_key_value(fp, "env", spec->env[i]);
+		juno_put_key_value(fp, "env", spec->env[i]);
 	if (spec->cwd)
-		put_key_value(fp, "cwd", spec->cwd);
+		juno_put_key_value(fp, "cwd", spec->cwd);
 	write_limits(spec, fp);
 
 	fprintf(fp, "seccomp = %s\n", seccomp_names[spec->seccomp]);
@@ -701,28 +908,63 @@ int juno_spec_write(const juno_spec *spec, FILE *fp)
 	for (int i = 0; i < spec->nll; i++) {
 		snprintf(key, sizeof key, "landlock-%s%s", spec->ll[i].access & JUNO_LL_WRITE ? "rw" : "ro",
 			 spec->ll[i].access & JUNO_LL_OPTIONAL ? "-opt" : "");
-		put_key_value(fp, key, spec->ll[i].path);
+		juno_put_key_value(fp, key, spec->ll[i].path);
 	}
 
 	fprintf(fp, "init = %s\n", spec->init == JUNO_INIT_NONE ? "none" : "tiny");
+	if (spec->init_nodump)
+		fprintf(fp, "init-dumpable = no\n");
+	else if (spec->init_dump_set)
+		fprintf(fp, "init-dumpable = yes\n");
 	fprintf(fp, "nesting = %s\n", spec->nesting ? "allow" : "deny");
 	fprintf(fp, "compat32 = %s\n", spec->compat32 ? "yes" : "no");
 	for (int i = 0; i < spec->n_deny; i++)
-		put_key_value(fp, "egress-deny", spec->egress_deny[i]);
+		juno_put_key_value(fp, "egress-deny", spec->egress_deny[i]);
 	for (int i = 0; i < spec->n_allow; i++)
-		put_key_value(fp, "egress-allow", spec->egress_allow[i]);
+		juno_put_key_value(fp, "egress-allow", spec->egress_allow[i]);
 	for (int i = 0; i < spec->nproxy; i++)
-		put_key_value(fp, "egress-proxy-allow", spec->proxy_allow[i]);
+		juno_put_key_value(fp, "egress-proxy-allow", spec->proxy_allow[i]);
+	for (int i = 0; i < spec->nroutes; i++)
+		juno_put_key_value(fp, "egress-route", spec->routes[i]);
+	for (int i = 0; i < spec->nrhdr; i++)
+		juno_put_key_value(fp, "egress-route-header", spec->route_hdrs[i]);
+	if (spec->secret_source)
+		juno_put_key_value(fp, "secret-source", spec->secret_source);
 	fprintf(fp, "idmap = %s\n", spec->idmap_full ? "full" : "single");
 	if (spec->user_set)
 		fprintf(fp, "user = %d:%d\n", spec->uid, spec->gid);
 	for (int i = 0; i < spec->npubs; i++)
-		put_key_value(fp, "publish", spec->pubs[i]);
+		juno_put_key_value(fp, "publish", spec->pubs[i]);
+
+	for (int i = 0; i < spec->nsnap_inc; i++)
+		juno_put_key_value(fp, "snapshot-include", spec->snap_inc[i]);
+	if (spec->delegate)
+		fputs("delegate = yes\n", fp);
+	if (spec->deleg_cells)
+		fprintf(fp, "delegate-max-cells = %llu\n", (unsigned long long)spec->deleg_cells);
+	if (spec->deleg_mem)
+		fprintf(fp, "delegate-max-mem = %llu\n", (unsigned long long)spec->deleg_mem);
+	if (spec->deleg_disk)
+		fprintf(fp, "delegate-max-disk = %llu\n", (unsigned long long)spec->deleg_disk);
+	if (spec->deleg_pids)
+		fprintf(fp, "delegate-max-pids = %llu\n", (unsigned long long)spec->deleg_pids);
+	if (spec->parent)
+		juno_put_key_value(fp, "parent", spec->parent);
 
 	fprintf(fp, "restart = %s\n", spec->restart == JUNO_RESTART_ALWAYS ? "always" :
 		spec->restart == JUNO_RESTART_ON_FAILURE ? "on-failure" : "no");
 	fprintf(fp, "max-restarts = %d\n", spec->max_restarts);
 	write_argv(spec, fp);
+	if (spec->policy) {
+		char *text = NULL;
+
+		if (juno_policy_text(spec, &text))
+			return -ENOMEM;
+		juno_put_key_value(fp, "policy-data", text);
+		free(text);
+		if (spec->policy_root[0])
+			juno_put_key_value(fp, "policy-root", spec->policy_root);
+	}
 	return ferror(fp) ? -EIO : 0;
 }
 

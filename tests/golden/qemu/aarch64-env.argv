@@ -1,0 +1,58 @@
+# share root
+virtiofsd
+--socket-path=@RUN@/fs-root.sock
+--shared-dir=/
+--sandbox=none
+--readonly
+
+# boot
+qemu-system-aarch64
+-M
+virt
+-accel
+kvm
+-accel
+tcg
+-cpu
+max
+-nodefaults
+-no-user-config
+-no-reboot
+-display
+none
+-serial
+stdio
+-monitor
+none
+-qmp
+unix:@RUN@/qmp.sock,server,nowait
+-m
+64M
+-smp
+1
+-object
+memory-backend-memfd,id=mem0,size=64M,share=on
+-numa
+node,memdev=mem0
+-kernel
+/boot/Image
+-initrd
+/boot/juno-initrd.img
+-append
+console=ttyS0 panic=-1 reboot=k init=/juno-init root=root rootfstype=virtiofs ro
+-chardev
+socket,id=chr-root,path=@RUN@/fs-root.sock
+-device
+vhost-user-fs-pci,chardev=chr-root,tag=root
+-device
+vhost-vsock-pci,guest-cid=@CID@
+
+# guest (sent over vsock)
+hostname=guest1
+cwd=/work
+net=none
+tty=no
+timeout-ms=30000 (host side)
+env=A=1
+env=B=two words
+argv=/bin/env

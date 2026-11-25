@@ -3,6 +3,7 @@
 #include "internal.h"
 #include "ns/ns.h"
 #include <errno.h>
+#include <stdlib.h>
 #include <string.h>
 
 /* Presets are plain option lists applied through juno_spec_set_option, so a
@@ -10,7 +11,9 @@
 struct preset_option { const char *key, *value; };
 
 static const struct preset_option agent_options[] = {
-	{ "root", "host-ro" }, { "net", "none" }, { "seccomp", "strict" }, { "nesting", "deny" },
+	{ "root", "host-ro" }, { "net", "none" }, { "seccomp", "strict" }, { "nesting", "deny" }, { "init-dumpable", "no" },
+	/* the coarse AppArmor layer when the host has it: a missing profile never blocks the start */
+	{ "apparmor-opt", "juno-cell" },
 	{ "pids", "256" }, { "nofile", "1024" }, { "env", "HOME=/work" },
 	/* read anything the cell can see, write only /work (added with the workspace), /tmp and the
 	 * few device files programs use */
@@ -69,13 +72,25 @@ static int apply_service_preset(juno_spec *spec)
 
 int juno_spec_apply_preset(juno_spec *spec, const char *name)
 {
-	if (!strcmp(name, "agent"))
-		return apply_agent_preset(spec);
-	if (!strcmp(name, "service"))
-		return apply_service_preset(spec);
+	int rc;
+	char *copy;
 
-	juno_seterr("unknown preset '%s' (agent, service)", name);
-	return -EINVAL;
+	if (!strcmp(name, "agent")) {
+		rc = apply_agent_preset(spec);
+	} else if (!strcmp(name, "service")) {
+		rc = apply_service_preset(spec);
+	} else {
+		juno_seterr("unknown preset '%s' (agent, service)", name);
+		return -EINVAL;
+	}
+	if (rc)
+		return rc;
+	copy = strdup(name);
+	if (!copy)
+		return -ENOMEM;
+	free(spec->preset_used);
+	spec->preset_used = copy;
+	return 0;
 }
 
 /* workspace = DIR and broker = SOCKET belong to the agent preset */

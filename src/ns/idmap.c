@@ -29,21 +29,26 @@ static int write_proc_file(pid_t pid, const char *file, const char *text)
 	return -saved;
 }
 
-/* Single-id map: inner root is the given id of the parent namespace. */
-int ns_write_idmap(pid_t pid, uid_t uid, gid_t gid)
+/* Single-id map: inner id inner_uid/inner_gid is the given id of the parent namespace. */
+int ns_write_idmap_as(pid_t pid, uid_t uid, gid_t gid, uid_t inner_uid, gid_t inner_gid)
 {
 	char line[64];
 	int rc;
 
-	ns_fmt(line, sizeof line, "0 %u 1\n", (unsigned)uid);
+	ns_fmt(line, sizeof line, "%u %u 1\n", (unsigned)inner_uid, (unsigned)uid);
 	rc = write_proc_file(pid, "uid_map", line);
 	if (rc)
 		return rc;
 	rc = write_proc_file(pid, "setgroups", "deny\n");
 	if (rc)
 		return rc;
-	ns_fmt(line, sizeof line, "0 %u 1\n", (unsigned)gid);
+	ns_fmt(line, sizeof line, "%u %u 1\n", (unsigned)inner_gid, (unsigned)gid);
 	return write_proc_file(pid, "gid_map", line);
+}
+
+int ns_write_idmap(pid_t pid, uid_t uid, gid_t gid)
+{
+	return ns_write_idmap_as(pid, uid, gid, 0, 0);
 }
 
 /* --- full maps through newuidmap/newgidmap --- */
@@ -55,11 +60,22 @@ int ns_write_idmap(pid_t pid, uid_t uid, gid_t gid)
 
 static int find_tool(const char *name, char *out, size_t len)
 {
+	static const char *const fixed[] = { "/usr/bin", "/usr/sbin" };
 	const char *path = getenv("PATH");
-	char *copy = strdup(path && *path ? path : "/usr/bin:/bin:/usr/sbin:/sbin");
+	char *copy;
 	char *save = NULL;
 	int found = -1;
 
+	/* trusted fixed directories first; $PATH only as a fallback */
+	for (size_t i = 0; i < sizeof fixed / sizeof fixed[0] && found < 0; i++) {
+		snprintf(out, len, "%s/%s", fixed[i], name);
+		if (access(out, X_OK) == 0)
+			found = 0;
+	}
+	if (found == 0)
+		return 0;
+
+	copy = strdup(path && *path ? path : "/usr/bin:/bin:/usr/sbin:/sbin");
 	for (char *dir = strtok_r(copy, ":", &save); dir && found < 0; dir = strtok_r(NULL, ":", &save)) {
 		snprintf(out, len, "%s/%s", dir, name);
 		if (access(out, X_OK) == 0)
@@ -158,6 +174,7 @@ static int run_idmap_tool(const char *tool, pid_t pid, unsigned long caller_id, 
 	child = fork();
 	if (child == 0) {
 		dup2(err_pipe[1], 2);
+		close_range(3, ~0U, 0);
 		execv(path, argv);
 		_exit(127);
 	}
@@ -237,4 +254,57 @@ int juno_rmtree(const char *path)
 		return rc;
 	}
 	return WIFEXITED(wait_status) && WEXITSTATUS(wait_status) == 0 ? 0 : -EACCES;
+}
+
+#define MAPPED_SETUP_FAILED 253
+
+/* fn(arg) in a forked child. mode 0: as we are; 1: in a user namespace that maps only the caller
+ * (as 0); 2: in one that also maps the subuid range, so files owned by cell ids stay readable and
+ * keep their owners. Returns fn's result (0..252), or -errno when the child could not be set up
+ * (the caller may retry with a lower mode). */
+int ns_fork_mapped(int mode, int (*fn)(void *), void *arg, char *err, size_t err_len)
+{
+	int up[2] = { -1, -1 }, down[2] = { -1, -1 }, status, rc = 0;
+	uid_t uid = getuid();
+	gid_t gid = getgid();
+	pid_t child;
+	char token = 0;
+
+	if (err_len)
+		err[0] = 0;
+	if (mode == 2 && (pipe2(up, O_CLOEXEC) < 0 || pipe2(down, O_CLOEXEC) < 0))
+		return -errno;
+	fflush(NULL);
+	child = fork();
+	if (child < 0)
+		return -errno;
+	if (child == 0) {
+		if (mode >= 1) {
+			if (unshare(CLONE_NEWUSER) < 0)
+				_exit(MAPPED_SETUP_FAILED);
+			if (mode == 1 && ns_write_idmap(getpid(), uid, gid))
+				_exit(MAPPED_SETUP_FAILED);
+			if (mode == 2 && (write(up[1], &token, 1) != 1 || read(down[0], &token, 1) != 1))
+				_exit(MAPPED_SETUP_FAILED);
+		}
+		_exit(fn(arg));
+	}
+	if (mode == 2) {
+		close(up[1]);
+		close(down[0]);
+		if (read(up[0], &token, 1) != 1)
+			rc = -EIO;
+		else
+			rc = ns_write_idmap_full(child, err, err_len);
+		if (!rc && write(down[1], &token, 1) < 0)
+			rc = -EIO;
+		close(up[0]);
+		close(down[1]);	/* without the token the child gives up */
+	}
+	waitpid(child, &status, 0);
+	if (rc)
+		return rc;
+	if (!WIFEXITED(status))
+		return -EINTR;
+	return WEXITSTATUS(status) == MAPPED_SETUP_FAILED ? -EPERM : WEXITSTATUS(status);
 }

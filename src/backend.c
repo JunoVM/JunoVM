@@ -1,11 +1,12 @@
 /* Copyright 2026, Dario Casalinuovo.
  * SPDX-License-Identifier: LGPL-2.1-or-later */
 #include "internal.h"
+#include <stdbool.h>
 #include <errno.h>
 #include <string.h>
 #include <stdlib.h>
 
-static const struct juno_backend *const backends[] = { &juno_ns_backend };
+static const struct juno_backend *const backends[] = { &juno_ns_backend, &juno_qemu_backend };
 
 const struct juno_backend *juno_backend_find(const char *name)
 {
@@ -19,7 +20,7 @@ const struct juno_backend *juno_backend_find(const char *name)
 int juno_backend_need(const struct juno_backend *backend, const char *name)
 {
 	if (!backend) {
-		juno_seterr("backend '%s' is not available (only 'ns' is implemented)", name);
+		juno_seterr("backend '%s' is not available (ns or qemu)", name);
 		return -ENOTSUP;
 	}
 	return 0;
@@ -28,14 +29,37 @@ int juno_backend_need(const struct juno_backend *backend, const char *name)
 int juno_start(const juno_spec *spec, juno_cell **out)
 {
 	const struct juno_backend *backend = juno_backend_find(spec->backend);
+	char key[64];
 	juno_cell *cell;
-	int rc = juno_backend_need(backend, spec->backend);
+	int rc = juno_spec_check_policy(spec, key, sizeof key);
 
 	if (rc)
 		return rc;
+	rc = juno_backend_need(backend, spec->backend);
+	if (rc)
+		return rc;
+	if (backend->validate) {
+		rc = backend->validate(spec);
+		if (rc)
+			return rc;
+	}
 	if (!spec->argv || !spec->argv[0]) {
 		juno_seterr("spec: no command given");
 		return -EINVAL;
+	}
+	if (spec->delegate) {
+		bool named = false;
+
+		for (int i = 0; i < spec->nmounts; i++)
+			named |= !strcmp(spec->mounts[i].dst, JUNO_BROKER_PATH) && (spec->mounts[i].flags & JUNO_MNT_INTERNAL);
+		if (!named) {
+			juno_seterr("delegate = yes needs a named cell (juno run --name NAME)");
+			return -EINVAL;
+		}
+		if (spec->nesting) {
+			juno_seterr("delegate = yes needs nesting = deny: a cell that can create namespaces is not bound by its broker");
+			return -EINVAL;
+		}
 	}
 
 	cell = calloc(1, sizeof *cell);
@@ -51,6 +75,22 @@ int juno_start(const juno_spec *spec, juno_cell **out)
 	}
 	*out = cell;
 	return 0;
+}
+
+int juno_dry_run(const juno_spec *spec, FILE *out)
+{
+	const struct juno_backend *backend = juno_backend_find(spec->backend);
+	int rc = juno_backend_need(backend, spec->backend);
+
+	if (rc)
+		return rc;
+	if (!backend->dry_run) {
+		juno_seterr("backend '%s' has no dry run", spec->backend);
+		return -ENOTSUP;
+	}
+	if (backend->validate && (rc = backend->validate(spec)))
+		return rc;
+	return backend->dry_run(spec, out);
 }
 
 int juno_cell_fd(const juno_cell *cell) { return cell->pidfd; }

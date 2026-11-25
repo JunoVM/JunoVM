@@ -1,6 +1,7 @@
 /* Copyright 2026, Dario Casalinuovo.
  * SPDX-License-Identifier: LGPL-2.1-or-later */
 #include "internal.h"
+#include <ctype.h>
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -10,6 +11,7 @@
 
 #define DEFAULT_MAX_RESTARTS 10
 #define MAX_HOSTNAME_LEN 64
+#define MAX_APPARMOR_LEN 255
 #define MAX_NAME_LEN 64
 #define MAX_ID 65535
 #define MAX_PORT 65535
@@ -47,6 +49,7 @@ void juno_spec_free(juno_spec *spec)
 	for (int i = 0; i < spec->nmounts; i++) {
 		free(spec->mounts[i].src);
 		free(spec->mounts[i].dst);
+		free(spec->mounts[i].lower);
 	}
 	free(spec->mounts);
 	for (int i = 0; i < spec->nll; i++)
@@ -58,10 +61,20 @@ void juno_spec_free(juno_spec *spec)
 	free_strv(spec->egress_deny);
 	free_strv(spec->egress_allow);
 	free_strv(spec->proxy_allow);
+	free_strv(spec->routes);
+	free_strv(spec->route_hdrs);
+	free(spec->secret_source);
 	free(spec->netname);
+	juno_policy_free(spec->policy);
+	free(spec->preset_used);
+	free_strv(spec->snap_inc);
 	free(spec->cwd);
 	free(spec->hostname);
+	free(spec->apparmor);
 	free(spec->fds);
+	free(spec->parent);
+	for (int i = 0; i < QO_MAX; i++)
+		free(spec->qemu_opt[i]);
 	free(spec);
 }
 
@@ -77,8 +90,14 @@ static int replace_string(char **dst, const char *value)
 	return 0;
 }
 
+const char *juno_spec_backend(const juno_spec *spec) { return spec->backend; }
+
 int juno_spec_set_backend(juno_spec *spec, const char *name)
 {
+	if (name && strcmp(name, "ns") && strcmp(name, "qemu")) {
+		juno_seterr("unknown backend '%s' (ns or qemu)", name);
+		return -EINVAL;
+	}
 	if (!name || strlen(name) >= sizeof spec->backend)
 		return -EINVAL;
 	strcpy(spec->backend, name);
@@ -125,7 +144,7 @@ int juno_spec_add_mount(juno_spec *spec, int kind, const char *src, const char *
 
 	if (TOO_LONG(src) || TOO_LONG(dst))
 		return -E2BIG;
-	if ((kind != JUNO_MOUNT_BIND && kind != JUNO_MOUNT_TMPFS) || !dst || dst[0] != '/')
+	if (kind < JUNO_MOUNT_BIND || kind > JUNO_MOUNT_COW || !dst || dst[0] != '/')
 		return -EINVAL;
 	if (kind == JUNO_MOUNT_BIND && !src)
 		return -EINVAL;
@@ -140,6 +159,7 @@ int juno_spec_add_mount(juno_spec *spec, int kind, const char *src, const char *
 	mount->flags = flags;
 	mount->src = src ? strdup(src) : NULL;
 	mount->dst = strdup(dst);
+	mount->lower = NULL;
 	if (!mount->dst || (src && !mount->src)) {
 		free(mount->src);
 		free(mount->dst);
@@ -147,6 +167,29 @@ int juno_spec_add_mount(juno_spec *spec, int kind, const char *src, const char *
 	}
 	spec->nmounts++;
 	return 0;
+}
+
+int juno_spec_add_cow(juno_spec *spec, const char *lower, const char *dst, const char *upper)
+{
+	int rc;
+
+	if (!lower || lower[0] != '/' || TOO_LONG(lower) || (upper && upper[0] != '/') ||
+	    (upper && strpbrk(upper, ",:")) || strpbrk(lower, ",:"))
+		return -EINVAL;
+	rc = juno_spec_add_mount(spec, JUNO_MOUNT_COW, upper, dst, 0);
+	if (rc)
+		return rc;
+	spec->mounts[spec->nmounts - 1].lower = strdup(lower);
+	if (!spec->mounts[spec->nmounts - 1].lower)
+		return -ENOMEM;
+	return 0;
+}
+
+int juno_spec_add_mask(juno_spec *spec, const char *path, unsigned flags)
+{
+	if (!path || path[0] != '/' || !strcmp(path, "/"))
+		return -EINVAL;
+	return juno_spec_add_mount(spec, JUNO_MOUNT_MASK, NULL, path, flags & JUNO_MASK_OPTIONAL ? JUNO_MNT_OPT : 0);
 }
 
 int juno_spec_set_net(juno_spec *spec, int mode, const char *name)
@@ -304,6 +347,40 @@ int juno_spec_set_hostname(juno_spec *spec, const char *name)
 	return replace_string(&spec->hostname, name);
 }
 
+/* A profile name is written to the exec attribute in one line: 1..255 bytes, no whitespace. */
+int juno_apparmor_profile_valid(const char *profile)
+{
+	size_t len;
+
+	if (!profile)	/* clearing the switch */
+		return 1;
+	len = strlen(profile);
+	if (!len || len > MAX_APPARMOR_LEN)
+		return 0;
+	for (size_t i = 0; i < len; i++)
+		if (isspace((unsigned char)profile[i]))
+			return 0;
+	return 1;
+}
+
+int juno_spec_set_apparmor(juno_spec *spec, const char *profile, unsigned flags)
+{
+	if (flags & ~JUNO_APPARMOR_OPTIONAL)
+		return -EINVAL;
+	if (!juno_apparmor_profile_valid(profile)) {
+		juno_seterr("apparmor profile must be 1 to %u characters without whitespace",
+			    (unsigned)MAX_APPARMOR_LEN);
+		return -EINVAL;
+	}
+	spec->apparmor_opt = !!(flags & JUNO_APPARMOR_OPTIONAL);
+	if (!profile) {
+		free(spec->apparmor);
+		spec->apparmor = NULL;
+		return 0;
+	}
+	return replace_string(&spec->apparmor, profile);
+}
+
 int juno_spec_set_stdio(juno_spec *spec, int in, int out, int err)
 {
 	spec->stdio[0] = in;
@@ -374,6 +451,13 @@ int juno_cap_from_name(const char *name)
 	return -EINVAL;
 }
 
+int juno_spec_set_init_dumpable(juno_spec *spec, int dumpable)
+{
+	spec->init_nodump = !dumpable;
+	spec->init_dump_set = 1;
+	return 0;
+}
+
 int juno_spec_set_nesting(juno_spec *spec, int allow)
 {
 	spec->nesting = !!allow;
@@ -437,7 +521,9 @@ static int dup_mounts(juno_spec *dst, const juno_spec *src)
 		dst->mounts[i] = src->mounts[i];
 		dst->mounts[i].src = src->mounts[i].src ? strdup(src->mounts[i].src) : NULL;
 		dst->mounts[i].dst = strdup(src->mounts[i].dst);
-		if (!dst->mounts[i].dst || (src->mounts[i].src && !dst->mounts[i].src))
+		dst->mounts[i].lower = src->mounts[i].lower ? strdup(src->mounts[i].lower) : NULL;
+		if (!dst->mounts[i].dst || (src->mounts[i].src && !dst->mounts[i].src) ||
+		    (src->mounts[i].lower && !dst->mounts[i].lower))
 			return -ENOMEM;
 	}
 	return 0;
@@ -472,7 +558,17 @@ juno_spec *juno_spec_dup(const juno_spec *spec)
 	copy->root_path = spec->root_path ? strdup(spec->root_path) : NULL;
 	copy->cwd = spec->cwd ? strdup(spec->cwd) : NULL;
 	copy->hostname = spec->hostname ? strdup(spec->hostname) : NULL;
+	copy->apparmor = spec->apparmor ? strdup(spec->apparmor) : NULL;
 	copy->netname = spec->netname ? strdup(spec->netname) : NULL;
+	copy->preset_used = spec->preset_used ? strdup(spec->preset_used) : NULL;
+	copy->policy = spec->policy ? juno_policy_dup(spec->policy) : NULL;
+	copy->secret_source = spec->secret_source ? strdup(spec->secret_source) : NULL;
+	copy->parent = spec->parent ? strdup(spec->parent) : NULL;
+	for (int i = 0; i < QO_MAX; i++) {
+		copy->qemu_opt[i] = spec->qemu_opt[i] ? strdup(spec->qemu_opt[i]) : NULL;
+		if (spec->qemu_opt[i] && !copy->qemu_opt[i])
+			goto fail;
+	}
 
 	/* from here on the copy owns nothing it shares with the original */
 	copy->mounts = NULL;
@@ -480,12 +576,17 @@ juno_spec *juno_spec_dup(const juno_spec *spec)
 	copy->fds = NULL;
 	copy->layers = copy->argv = copy->env = NULL;
 	copy->egress_deny = copy->egress_allow = copy->proxy_allow = copy->pubs = NULL;
+	copy->routes = copy->route_hdrs = NULL;
+	copy->snap_inc = NULL;
 	copy->nfds = 0;
 	copy->nmounts = copy->nll = 0;
 	copy->stdio[0] = copy->stdio[1] = copy->stdio[2] = -1;
 
 	if ((spec->root_path && !copy->root_path) || (spec->cwd && !copy->cwd) ||
-	    (spec->hostname && !copy->hostname) || (spec->netname && !copy->netname))
+	    (spec->hostname && !copy->hostname) || (spec->apparmor && !copy->apparmor) ||
+	    (spec->netname && !copy->netname) ||
+	    (spec->preset_used && !copy->preset_used) || (spec->policy && !copy->policy) ||
+	    (spec->secret_source && !copy->secret_source) || (spec->parent && !copy->parent))
 		goto fail;
 
 #define COPY_LIST(field, count) \
@@ -498,7 +599,10 @@ juno_spec *juno_spec_dup(const juno_spec *spec)
 	COPY_LIST(egress_deny, n_deny);
 	COPY_LIST(egress_allow, n_allow);
 	COPY_LIST(proxy_allow, nproxy);
+	COPY_LIST(routes, nroutes);
+	COPY_LIST(route_hdrs, nrhdr);
 	COPY_LIST(pubs, npubs);
+	COPY_LIST(snap_inc, nsnap_inc);
 #undef COPY_LIST
 
 	if (spec->argv) {
@@ -610,4 +714,136 @@ int juno_spec_add_proxy_allow(juno_spec *spec, const char *host_port)
 			*p += 'a' - 'A';
 	}
 	return juno_append(&spec->proxy_allow, &spec->nproxy, copy) ? -ENOMEM : 0;
+}
+
+static int token_ok(const char *s, size_t max, const char *extra)
+{
+	size_t n = strlen(s);
+
+	if (!n || n >= max)
+		return 0;
+	for (; *s; s++) {
+		if (!isalnum((unsigned char)*s) && !strchr(extra, *s))
+			return 0;
+	}
+	return 1;
+}
+
+/* "NAME=https://host[:port][/base]" -> name, lowercase host, port (443), base without trailing slash */
+int juno_route_split(const char *entry, struct juno_route *out)
+{
+	const char *eq = strchr(entry, '='), *p, *host_end, *slash;
+	size_t n;
+	char *end;
+
+	if (!eq || eq == entry || (size_t)(eq - entry) >= ROUTE_NAME_MAX)
+		return -EINVAL;
+	memcpy(out->name, entry, eq - entry);
+	out->name[eq - entry] = 0;
+	if (!token_ok(out->name, ROUTE_NAME_MAX, "-_"))
+		return -EINVAL;
+	p = eq + 1;
+	if (strncmp(p, "https://", 8))
+		return -EINVAL;
+	p += 8;
+	slash = strchr(p, '/');
+	host_end = slash ? slash : p + strlen(p);
+	snprintf(out->base, sizeof out->base, "%s", slash ? slash : "");
+	n = strlen(out->base);
+	while (n && out->base[n - 1] == '/')
+		out->base[--n] = 0;
+	if (strlen(out->base) + 1 >= ROUTE_BASE_MAX || strstr(out->base, "..") || strpbrk(out->base, "?#\\ "))
+		return -EINVAL;
+	out->port = 443;
+	{
+		const char *colon = memchr(p, ':', host_end - p);
+		long port;
+
+		if (colon) {
+			port = strtol(colon + 1, &end, 10);
+			if (end != host_end || port < 1 || port > MAX_PORT)
+				return -EINVAL;
+			out->port = (int)port;
+			host_end = colon;
+		}
+	}
+	n = host_end - p;
+	if (!n || n >= ROUTE_HOST_MAX)
+		return -EINVAL;
+	for (size_t i = 0; i < n; i++) {
+		unsigned char c = p[i];
+
+		if (!isalnum(c) && c != '.' && c != '-')
+			return -EINVAL;
+		out->host[i] = tolower(c);
+	}
+	out->host[n] = 0;
+	return 0;
+}
+
+int juno_route_header_split(const char *entry, char *route, char *hdr, char *secret)
+{
+	const char *colon = strchr(entry, ':'), *eq = colon ? strchr(colon, '=') : NULL;
+
+	if (!colon || !eq || colon == entry || (size_t)(colon - entry) >= ROUTE_NAME_MAX ||
+	    eq - colon <= 1 || (size_t)(eq - colon - 1) >= ROUTE_HDR_MAX || strncmp(eq + 1, "secret:", 7) ||
+	    strlen(eq + 8) >= SECRET_NAME_MAX)
+		return -EINVAL;
+	memcpy(route, entry, colon - entry);
+	route[colon - entry] = 0;
+	memcpy(hdr, colon + 1, eq - colon - 1);
+	hdr[eq - colon - 1] = 0;
+	snprintf(secret, SECRET_NAME_MAX, "%s", eq + 8);
+	if (!token_ok(route, ROUTE_NAME_MAX, "-_") || !token_ok(hdr, ROUTE_HDR_MAX, "-_") ||
+	    !token_ok(secret, SECRET_NAME_MAX, "-_.") || secret[0] == '.')
+		return -EINVAL;
+	return 0;
+}
+
+int juno_spec_add_route(juno_spec *spec, const char *value)
+{
+	struct juno_route r;
+	char *copy;
+	char text[ROUTE_NAME_MAX + ROUTE_HOST_MAX + ROUTE_BASE_MAX + 32];
+
+	if (!value || juno_route_split(value, &r))
+		return -EINVAL;
+	for (int i = 0; i < spec->nroutes; i++) {
+		struct juno_route o;
+
+		if (!juno_route_split(spec->routes[i], &o) && !strcmp(o.name, r.name))
+			return -EEXIST;
+	}
+	snprintf(text, sizeof text, "%s=https://%s:%d%s", r.name, r.host, r.port, r.base);
+	copy = strdup(text);
+	if (!copy)
+		return -ENOMEM;
+	return juno_append(&spec->routes, &spec->nroutes, copy) ? -ENOMEM : 0;
+}
+
+int juno_spec_add_route_header(juno_spec *spec, const char *value)
+{
+	char route[ROUTE_NAME_MAX], hdr[ROUTE_HDR_MAX], secret[SECRET_NAME_MAX];
+	char *copy;
+
+	if (!value || juno_route_header_split(value, route, hdr, secret))
+		return -EINVAL;
+	copy = strdup(value);
+	if (!copy)
+		return -ENOMEM;
+	return juno_append(&spec->route_hdrs, &spec->nrhdr, copy) ? -ENOMEM : 0;
+}
+
+int juno_spec_set_secret_source(juno_spec *spec, const char *value)
+{
+	char *copy;
+
+	if (!value || !juno_secret_scheme_ok(value))
+		return -EINVAL;
+	copy = strdup(value);
+	if (!copy)
+		return -ENOMEM;
+	free(spec->secret_source);
+	spec->secret_source = copy;
+	return 0;
 }

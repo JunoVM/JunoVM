@@ -1,0 +1,9 @@
+backend = qemu
+qemu.kernel = /boot/vmlinuz
+qemu.initrd = /boot/juno-initrd.img
+qemu.arch = x86_64
+root = dir:/srv/rootfs
+mem = 1073741824
+pids = 64
+qemu.cpus = 4
+argv = /bin/sh -c 'echo hi'

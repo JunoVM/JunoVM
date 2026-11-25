@@ -188,6 +188,51 @@ static void set_rlimit(struct ns_ctx *ctx, int resource, uint64_t value, const c
 		ns_die(ctx, "rlimit %s", name);
 }
 
+/* Ask for the profile switch at the next execve: "exec PROFILE" written to the AppArmor exec
+ * attribute. It runs before no_new_privs, Landlock and the seccomp filter, so the switch itself
+ * needs no exception, and it applies to the cell init and, through it, to the whole cell. */
+static void apply_apparmor(struct ns_ctx *ctx, const juno_spec *spec)
+{
+	static const char *const attrs[] = { "/proc/self/attr/apparmor/exec", "/proc/self/attr/exec" };
+	char enabled[8], cmd[300];
+	const char *profile = spec->apparmor;
+	ssize_t wrote;
+	int fd;
+
+	if (!profile)
+		return;
+
+	/* AppArmor switched off never carries a profile: name that instead of a bare ENOENT */
+	fd = open("/sys/module/apparmor/parameters/enabled", O_RDONLY | O_CLOEXEC);
+	if (fd >= 0) {
+		ssize_t got = read(fd, enabled, sizeof enabled - 1);
+
+		close(fd);
+		if (got > 0 && enabled[0] != 'Y') {
+			errno = ENOTSUP;
+			if (spec->apparmor_opt)
+				return;
+			ns_die(ctx, "apparmor: AppArmor is disabled, profile '%s' was not applied", profile);
+		}
+	}
+
+	fd = open(attrs[0], O_WRONLY | O_CLOEXEC);
+	if (fd < 0 && errno == ENOENT)
+		fd = open(attrs[1], O_WRONLY | O_CLOEXEC);
+	if (fd >= 0) {
+		size_t len = ns_fmt(cmd, sizeof cmd, "exec %s", profile);
+
+		wrote = write(fd, cmd, len);
+		close(fd);
+		if (wrote == (ssize_t)len)
+			return;
+	}
+	if (spec->apparmor_opt)	/* optional: an absent AppArmor or profile is simply not there */
+		return;
+	ns_die(ctx, "apparmor: cannot switch to profile '%s' (AppArmor disabled or profile not loaded)",
+	       profile);
+}
+
 /* Leave root while we still can: bounding set first, then ids; the switch clears the rest. */
 static void switch_user(struct ns_ctx *ctx, const juno_spec *spec)
 {
@@ -215,6 +260,8 @@ int ns_harden(struct ns_ctx *ctx)
 		if (spec->limit_set[JUNO_LIMIT_MEMORY])
 			set_rlimit(ctx, RLIMIT_AS, spec->limit[JUNO_LIMIT_MEMORY], "memory");
 	}
+
+	apply_apparmor(ctx, spec);
 
 	close_others();
 	if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) < 0)

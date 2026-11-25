@@ -1,0 +1,12 @@
+backend = qemu
+qemu.kernel = /boot/Image
+qemu.initrd = /boot/juno-initrd.img
+qemu.arch = aarch64
+hostname = guest1
+cwd = /work
+env = A=1
+env = B=two words
+seccomp = off
+timeout = 30
+mem = 100
+argv = /bin/env

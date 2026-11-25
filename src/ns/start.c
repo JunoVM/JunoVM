@@ -202,6 +202,8 @@ char **ns_build_env(const juno_spec *spec)
 	for (int i = 0; i < spec->nenv; i++) {
 		char *copy;
 
+		if (spec->policy && spec->nesting && !strncmp(spec->env[i], "JUNO_POLICY=", 12))
+			continue;
 		if (!strncmp(spec->env[i], "PATH=", 5))
 			have_path = 1;
 		copy = strdup(spec->env[i]);
@@ -224,6 +226,12 @@ char **ns_build_env(const juno_spec *spec)
 		}
 	}
 
+	if (spec->policy && spec->nesting) {	/* inner juno starts inherit the policy, tightened only */
+		char *entry = strdup("JUNO_POLICY=" JUNO_POLICY_IN_CELL);
+
+		if (!entry || juno_append(&env, &count, entry))
+			goto fail;
+	}
 	if (!have_path) {
 		char *path = strdup("PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin");
 
@@ -265,8 +273,9 @@ static int validate_spec(const juno_spec *spec)
 		juno_seterr("idmap = full cannot be combined with a shared network (its user namespace has one id)");
 		return -EINVAL;
 	}
-	if (spec->user_set && (spec->uid || spec->gid) && !spec->idmap_full) {
-		juno_seterr("user %d:%d needs idmap = full (the single-id map has only id 0)", spec->uid, spec->gid);
+	if (spec->user_set && (spec->uid || spec->gid) && !spec->idmap_full && spec->net == JUNO_NET_SHARED) {
+		juno_seterr("user %d:%d needs idmap = full with a shared network (its user namespace has one id)",
+			    spec->uid, spec->gid);
 		return -EINVAL;
 	}
 	if (spec->user_set && (spec->keepcaps || spec->nesting)) {
@@ -286,8 +295,8 @@ static int validate_spec(const juno_spec *spec)
 			"the cell could remove the egress rules");
 		return -EINVAL;
 	}
-	if (spec->nproxy && spec->net == JUNO_NET_SHARED) {
-		juno_seterr("egress-proxy-allow is not supported with a shared network");
+	if ((spec->nproxy || spec->nroutes) && spec->net == JUNO_NET_SHARED) {
+		juno_seterr("egress-proxy-allow and egress-route are not supported with a shared network");
 		return -EINVAL;
 	}
 	if (spec->net == JUNO_NET_NAT && !juno_pasta_available(NULL, 0)) {
@@ -342,6 +351,28 @@ static int prepare_overlay(struct ns_ctx *ctx, const juno_spec *spec, juno_cell 
 	}
 	ctx->workdir = work;
 	cell->workdir = strdup(work);
+	return 0;
+}
+
+/* Create the upper and work directories of every cow bind. */
+static int prepare_cow(const juno_spec *spec)
+{
+	for (int i = 0; i < spec->nmounts; i++) {
+		const struct juno_mount *m = &spec->mounts[i];
+		char work[4300];
+
+		if (m->kind != JUNO_MOUNT_COW)
+			continue;
+		if (!m->src) {
+			juno_seterr("bind-cow %s: no upper (only a named cell has a default)", m->dst);
+			return -EINVAL;
+		}
+		snprintf(work, sizeof work, "%s.work", m->src);
+		if ((mkdir(m->src, 0755) < 0 && errno != EEXIST) || (mkdir(work, 0700) < 0 && errno != EEXIST)) {
+			juno_seterr("bind-cow: create %s: %s", m->src, strerror(errno));
+			return -errno;
+		}
+	}
 	return 0;
 }
 
@@ -439,7 +470,10 @@ static int configure_cell(const juno_spec *spec, juno_cell *cell, pid_t pid, int
 			return rc;
 		}
 	} else if (!shared) {
-		rc = ns_write_idmap(pid, getuid(), getgid());
+		/* the one mapped id is the cell's user when it has one */
+		int as_user = spec->user_set && (spec->uid || spec->gid);
+
+		rc = ns_write_idmap_as(pid, getuid(), getgid(), as_user ? spec->uid : 0, as_user ? spec->gid : 0);
 		if (rc) {
 			juno_seterr("idmap: %s", strerror(-rc));
 			return rc;
@@ -523,7 +557,7 @@ static int ns_start(const juno_spec *spec, juno_cell *cell)
 	if ((spec->init == JUNO_INIT_TINY || spec->nesting) &&
 	    ns_init_find(ctx.initpath, sizeof ctx.initpath) < 0) {
 		juno_seterr("the cell init binary juno-init was not found (looked at $JUNO_INIT, %s and "
-			"libexec/juno); install it or set JUNO_INIT", "the compiled-in path");
+			"libexec/juno); install it or set JUNO_INIT", "the binary directory");
 		rc = -ENOENT;
 		goto out;
 	}
@@ -552,8 +586,24 @@ static int ns_start(const juno_spec *spec, juno_cell *cell)
 		juno_seterr("egress rules: %s", strerror(-rc));
 		goto out;
 	}
+	rc = prepare_cow(spec);
+	if (rc)
+		goto out;
+	ctx.pin_mnt = calloc(spec->nmounts + 1, sizeof *ctx.pin_mnt);
+	ctx.dev_ok = calloc(spec->nmounts + 1, 1);
+	if (!ctx.pin_mnt || !ctx.dev_ok) {
+		rc = -ENOMEM;
+		goto out;
+	}
+	rc = juno_policy_pin(spec, ctx.pin_mnt, ctx.dev_ok, &ctx.pin_root);
+	if (rc)
+		goto out;
 	ctx.envp = ns_build_env(spec);
 	if (!ctx.envp) {
+		rc = -ENOMEM;
+		goto out;
+	}
+	if (spec->policy && spec->nesting && juno_policy_text(spec, &ctx.policytxt)) {
 		rc = -ENOMEM;
 		goto out;
 	}
@@ -665,6 +715,12 @@ out:
 	if (stage[0])
 		rmdir(stage);
 	free_env_list(ctx.envp);
+	free(ctx.policytxt);
+	for (int i = 0; ctx.pin_mnt && i < spec->nmounts; i++)
+		free(ctx.pin_mnt[i]);
+	free(ctx.pin_root);
+	free(ctx.pin_mnt);
+	free(ctx.dev_ok);
 	return rc;
 }
 
@@ -681,7 +737,6 @@ static int ns_kill(juno_cell *cell, int sig)
 static int reap(juno_cell *cell)
 {
 	siginfo_t info;
-	char byte;
 
 	memset(&info, 0, sizeof info);
 	if (waitid(P_PIDFD, cell->pidfd, &info, WEXITED | WNOHANG) < 0)
@@ -701,8 +756,16 @@ static int reap(juno_cell *cell)
 		break;
 	}
 	cell->done = true;
-	if (cell->tmofd >= 0 && read(cell->tmofd, &byte, 1) == 1)
-		cell->timed_out = true;	/* the init enforced it */
+	if (cell->tmofd >= 0) {
+		/* the payload may forge writes here: only one exact 'T' counts, then the fd is done */
+		char buf[8];
+		ssize_t got = read(cell->tmofd, buf, sizeof buf);
+
+		if (got == 1 && buf[0] == 'T')
+			cell->timed_out = true;	/* the init enforced it */
+		close(cell->tmofd);
+		cell->tmofd = -1;
+	}
 	return 1;
 }
 
@@ -783,6 +846,18 @@ static void ns_release(juno_cell *cell)
 		if (lstat(cell->rm_resolv, &st) == 0 && S_ISREG(st.st_mode) && st.st_size == 0)
 			unlink(cell->rm_resolv);
 		free(cell->rm_resolv);
+	}
+	for (int i = 0; cell->spec && i < cell->spec->nmounts; i++) {
+		const struct juno_mount *m = &cell->spec->mounts[i];
+		char work[4400];
+
+		if (m->kind != JUNO_MOUNT_COW || !m->src)
+			continue;
+		snprintf(work, sizeof work, "%s.work/work", m->src);
+		chmod(work, 0700);
+		rmdir(work);
+		work[strlen(work) - 5] = 0;
+		rmdir(work);
 	}
 	juno_spec_free(cell->spec);
 
@@ -914,6 +989,17 @@ static int ns_probe(char *report, size_t len)
 	return userns ? 0 : -EPERM;
 }
 
+static int ns_validate(const juno_spec *spec)
+{
+	for (int i = 0; i < QO_MAX; i++) {
+		if (spec->qemu_opt[i]) {
+			juno_seterr("ns backend: '%s' belongs to the qemu backend", juno_qemu_keys[i]);
+			return -ENOTSUP;
+		}
+	}
+	return 0;
+}
+
 const struct juno_backend juno_ns_backend = {
 	.name = "ns",
 	.probe = ns_probe,
@@ -924,4 +1010,5 @@ const struct juno_backend juno_ns_backend = {
 	.exec_tty = ns_exec_tty,
 	.exec_done = ns_exec_done,
 	.release = ns_release,
+	.validate = ns_validate,
 };

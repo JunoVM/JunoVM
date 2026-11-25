@@ -17,8 +17,10 @@ typedef struct juno_spec juno_spec;
 typedef struct juno_cell juno_cell;
 
 enum { JUNO_ROOT_HOST_RO = 1, JUNO_ROOT_DIR, JUNO_ROOT_OVERLAY };
-enum { JUNO_MOUNT_BIND = 1, JUNO_MOUNT_TMPFS };
+enum { JUNO_MOUNT_BIND = 1, JUNO_MOUNT_TMPFS, JUNO_MOUNT_MASK, JUNO_MOUNT_COW };
 #define JUNO_MNT_RO 0x1u
+#define JUNO_MASK_OPTIONAL 0x1u	/* juno_spec_add_mask: skip when the path does not exist */
+#define JUNO_APPARMOR_OPTIONAL 0x1u	/* juno_spec_set_apparmor: skip when AppArmor or the profile is absent */
 enum { JUNO_NET_NONE = 1, JUNO_NET_HOST, JUNO_NET_SHARED, JUNO_NET_NAT };
 enum { JUNO_RESTART_NO = 0, JUNO_RESTART_ON_FAILURE, JUNO_RESTART_ALWAYS };
 enum {
@@ -27,6 +29,7 @@ enum {
 	JUNO_LIMIT_CPU_WEIGHT,	/* cgroup cpu.weight, 1..10000; cgroup only */
 	JUNO_LIMIT_NOFILE,
 	JUNO_LIMIT_TIMEOUT_MS,	/* enforced by juno_cell_wait() */
+	JUNO_LIMIT_DISK,	/* bytes; soft cap on a named cell's uppers, checked by its supervisor */
 	JUNO_LIMIT_MAX
 };
 enum { JUNO_SECCOMP_DEFAULT = 0, JUNO_SECCOMP_STRICT, JUNO_SECCOMP_OFF };
@@ -38,10 +41,20 @@ enum { JUNO_INIT_TINY = 0, JUNO_INIT_NONE };
 juno_spec *juno_spec_new(void);
 void       juno_spec_free(juno_spec *);
 int        juno_spec_set_backend(juno_spec *, const char *name);
+const char *juno_spec_backend(const juno_spec *);
 int        juno_spec_set_root(juno_spec *, int kind, const char *path);
 int        juno_spec_add_layer(juno_spec *, const char *lower);
 int        juno_spec_add_mount(juno_spec *, int kind, const char *src,
                const char *dst, unsigned flags);
+/* DST shows lower through an overlay whose writes go to upper (NULL: a per-cell dir of a named cell). */
+int        juno_spec_add_cow(juno_spec *, const char *lower, const char *dst, const char *upper);
+/* Hides a path: a directory shows an empty read-only tmpfs, a file an empty read-only file. */
+int        juno_spec_add_mask(juno_spec *, const char *path, unsigned flags);
+/* Attach a policy file; a policy already attached is tightened (intersected), never widened. */
+int        juno_spec_set_policy(juno_spec *, const char *file);
+/* 0 when the spec passes its policy (spec, JUNO_POLICY, the inherited in-cell policy), else
+ * -EKEYREJECTED (code POLICY_DENIED) with the offending key in key and the reason in juno_error(). */
+int        juno_spec_check_policy(const juno_spec *, char *key, size_t keylen);
 int        juno_spec_set_net(juno_spec *, int mode, const char *name);
 int        juno_spec_set_limit(juno_spec *, int which, uint64_t value);
 int        juno_spec_set_seccomp(juno_spec *, int profile);
@@ -51,10 +64,15 @@ int        juno_spec_set_argv(juno_spec *, char *const argv[]);
 int        juno_spec_set_env(juno_spec *, const char *name, const char *value);
 int        juno_spec_set_cwd(juno_spec *, const char *path);
 int        juno_spec_set_hostname(juno_spec *, const char *name);
+/* Switch the payload into profile at exec (AppArmor, ns backend). NULL clears. A profile name is
+ * 1..255 bytes without whitespace; with JUNO_APPARMOR_OPTIONAL a missing AppArmor or profile is
+ * skipped, otherwise the start fails. */
+int        juno_spec_set_apparmor(juno_spec *, const char *profile, unsigned flags);
 int        juno_spec_set_stdio(juno_spec *, int in, int out, int err);
 int        juno_spec_pass_fd(juno_spec *, int host_fd, int cell_fd);
 int        juno_spec_set_init(juno_spec *, int mode);
 int        juno_spec_set_nesting(juno_spec *, int allow);
+int        juno_spec_set_init_dumpable(juno_spec *, int dumpable);
 int        juno_spec_set_compat32(juno_spec *, int allow);	/* x86_64 only */
 int        juno_spec_set_idmap_full(juno_spec *, int full);	/* cell ids 1.. map to the caller's subuid range */
 int        juno_spec_set_user(juno_spec *, int uid, int gid);	/* gid < 0: same as uid */
@@ -90,11 +108,44 @@ int        juno_cell_open(const char *name, juno_cell **out);
 typedef void (*juno_list_fn)(const char *name, const char *state, int pid,
                long uptime_s, int restarts, void *ud);
 int        juno_list(juno_list_fn fn, void *ud);
+/* Same with the delegating cell that started the cell ("" for none). Inside a delegating cell the
+ * list is that cell's own children (JUNO_BROKER, see docs/delegation.md). */
+typedef void (*juno_list_ex_fn)(const char *name, const char *state, int pid,
+               long uptime_s, int restarts, const char *parent, void *ud);
+int        juno_list_ex(juno_list_ex_fn fn, void *ud);
 int        juno_cell_status(const char *name, char *buf, size_t len);
 int        juno_cell_stop(const char *name, int grace_s);
 int        juno_cell_signal(const char *name, int sig);
 int        juno_cell_logs(const char *name, int follow, int fd);
 int        juno_cell_remove(const char *name, int force);
+/* Stream the cell's event frames as JSON lines to fd until the supervisor ends; log != 0 also asks
+ * for "log" events. Returns 0 at the end of the stream or a negative errno. */
+int        juno_cell_events(const char *name, int log, int fd);
+const char *juno_err_code(int err);	/* protocol error code of a positive errno */	/* protocol error code of a positive errno */
+/* Snapshots and forks of a named cell with an overlay root. A snapshot is a copy of the overlay upper
+ * and of the rw binds the spec lists with "snapshot-include", stored under the cell's data dir. */
+struct juno_snapshot_info {
+	char tag[65];
+	int64_t created;		/* unix time */
+	uint64_t size;			/* bytes of regular files captured */
+	char spec_hash[17];		/* hash of the cell's spec when it was taken */
+	const char *const *include;	/* cell paths of the included binds */
+	int ninclude;
+};
+typedef void (*juno_snapshot_fn)(const struct juno_snapshot_info *, void *ud);
+/* A running cell is frozen through its cgroup for the copy; without a cgroup it must be stopped
+ * (-ENOTEMPTY, code NOT_STOPPED). The tag is 1 to 64 of [A-Za-z0-9_.-] and must be new. */
+int        juno_snapshot(const char *name, const char *tag, uint64_t *size);
+int        juno_snapshot_list(const char *name, juno_snapshot_fn fn, void *ud);
+int        juno_snapshot_remove(const char *name, const char *tag);
+/* Start cell newname from snapshot tag of cell name: the snapshot becomes an extra read-only lower
+ * layer, the upper starts empty, included binds are copied into newname's own data dir. adjust (may
+ * be NULL) edits the spec first, like run options, and may change detach. The cell's policy applies and counts for max-cells.
+ * Returns what juno_run_named returns. */
+int        juno_fork(const char *name, const char *tag, const char *newname, int detach,
+               int (*adjust)(juno_spec *, int *detach, void *), void *ud);
+/* Put a stopped cell back to the snapshot: upper and included binds are replaced by staged copies. */
+int        juno_restore(const char *name, const char *tag);
 int        juno_net_list(char *buf, size_t len);
 /* juno up/down: every .cell file of DIR as a named detached cell; one report line per cell on out */
 int        juno_up(const char *dir, FILE *out);
@@ -104,6 +155,8 @@ int        juno_idmap_full_available(char *why, size_t len);
 int        juno_pasta_available(char *version, size_t len);
 int        juno_net_remove(const char *name);
 
+/* Validates the spec against its backend and prints the command lines a boot would run (qemu only). */
+int        juno_dry_run(const juno_spec *, FILE *out);
 int        juno_probe(const char *backend, char *report, size_t len);
 const char *juno_error(void);
 int        juno_cap_from_name(const char *name_or_number);

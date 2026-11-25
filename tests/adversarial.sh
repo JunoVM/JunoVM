@@ -53,8 +53,13 @@ while True:
 
 if ! J -- true >/dev/null 2>"$JT/pre.err"; then
 	skp all "cells cannot start on this host: $(head -c 150 "$JT/pre.err")"
-	echo "SUMMARY adversarial.sh: $pass passed, $fail failed, $skip skipped"; exit 0
+
+echo "SUMMARY adversarial.sh: $pass passed, $fail failed, $skip skipped"; exit 0
 fi
+	# --- init dumpable ------------------------------------------------------------------------------
+J --init-dumpable yes -- sh -c 'cat /proc/1/environ >/dev/null' >/dev/null 2>&1; r=$?; chk init-dumpable-yes "init-dumpable yes: the payload can open the init's /proc files"
+J --init-dumpable no -- sh -c 'cat /proc/1/environ >/dev/null' >/dev/null 2>&1; [ $? -ne 0 ]; r=$?; chk init-dumpable-no "init-dumpable no: the payload cannot open the init's /proc files"
+J --preset agent --mem-fallback rlimit -- sh -c 'cat /proc/1/environ >/dev/null' >/dev/null 2>&1; [ $? -ne 0 ]; r=$?; chk init-dumpable-agent "agent preset keeps the init non-dumpable"
 if ! command -v gcc >/dev/null; then skp all "no C compiler for the attack helpers"; echo "SUMMARY adversarial.sh: $pass passed, $fail failed, $skip skipped"; exit 0; fi
 ADV=$JT/adv; gcc -std=gnu11 -O1 -static "$ROOT/tests/adv/adv.c" -o "$ADV" 2>/dev/null || { skp all "cannot build tests/adv/adv.c"; echo "SUMMARY adversarial.sh: $pass passed, $fail failed, $skip skipped"; exit 0; }
 ADV32=$JT/adv32; gcc -m32 -nostdlib -static -ffreestanding -fno-pic -no-pie -fno-stack-protector -O1 -o "$ADV32" "$ROOT/tests/adv/adv32.c" 2>/dev/null || ADV32=
@@ -263,6 +268,25 @@ except Exception: d = b''
 print('ACCEPTED' if d else 'REJECTED')
 PY
 grep -q REJECTED "$JT/wrap.out"; r=$?; chk ctl-length-wraparound "frame length 0xffffffff is rejected (len + 4 must not wrap): $(cat "$JT/wrap.out")"
+python3 - "$JUNO_RUNTIME_DIR/sv/sock" <<'PY' >"$JT/ctl2.out" 2>&1
+import os, socket, struct, sys, time
+def conn():
+    s = socket.socket(socket.AF_UNIX); s.settimeout(15); s.connect(sys.argv[1]); return s
+s = conn(); s.sendall(struct.pack('<I', 5) + b'\x03' + struct.pack('<i', 100))
+n, st = struct.unpack('<Ii', s.recv(8)); print('kill-range', st)
+s = conn()
+socket.send_fds(s, [struct.pack('<I', 1) + b'\x01'], [0] * 8)
+d = s.recv(64)
+try: gone = s.recv(64) == b''
+except ConnectionResetError: gone = True
+print('ctrunc-reply', len(d) > 0, 'closed', gone)
+s = conn(); s.sendall(b'\x05\x00')
+t = time.time(); d = s.recv(64); print('idle-closed', d == b'', 'after', 9 < time.time() - t < 14)
+PY
+grep -q "kill-range -22" "$JT/ctl2.out"; r=$?; chk ctl-legacy-kill-range "legacy kill with signal 100 is EINVAL: $(tr '\n' ' ' < "$JT/ctl2.out")"
+grep -q "ctrunc-reply True closed True" "$JT/ctl2.out"; r=$?; chk ctl-ctrunc-closed "a request with too many descriptors gets an error and is closed"
+grep -q "idle-closed True after True" "$JT/ctl2.out"; r=$?; chk ctl-idle-deadline "a partial request is dropped after about 10 s idle"
+"$JUNO" status sv >/dev/null 2>&1; r=$?; chk ctl-survives-ctl2 "supervisor still answering"
 python3 - "$JUNO_RUNTIME_DIR/sv/sock" "$JUNO" <<'PY' >"$JT/idle.out" 2>&1
 import socket, subprocess, sys, time
 socks = []

@@ -1,19 +1,18 @@
 # Copyright 2026, Dario Casalinuovo.
 # SPDX-License-Identifier: LGPL-2.1-or-later
 CC      ?= cc
-INITDEF := -DJUNO_INIT_DEFAULT='"$(CURDIR)/build/juno-init"'
 CFLAGS  := -std=c11 -D_GNU_SOURCE -O2 -g -Wall -Wextra -Werror -Iinclude
-SRCS    := src/spec.c src/error.c src/backend.c src/probe.c src/specfile.c src/ctl.c src/supervisor.c \
+SRCS    := src/spec.c src/error.c src/backend.c src/qemu.c src/probe.c src/specfile.c src/json.c src/ctl.c src/supervisor.c \
            src/ns/start.c src/ns/root.c src/ns/dev.c src/ns/idmap.c src/ns/init.c \
            src/ns/harden.c src/ns/seccomp.c src/ns/landlock.c src/ns/cgroup.c \
-           src/ns/net.c src/ns/fwd.c src/ns/exec.c src/ns/safe.c src/ns/pasta.c src/ns/egress.c src/ns/proxy.c src/preset.c src/up.c
+           src/ns/net.c src/ns/fwd.c src/ns/exec.c src/ns/safe.c src/ns/pasta.c src/ns/egress.c src/ns/proxy.c src/ns/route.c src/secret.c src/preset.c src/up.c src/policy.c src/snapshot.c src/delegate.c src/bclient.c
 OBJS    := $(SRCS:%.c=build/%.o)
 
-all: build/libjuno.a build/juno build/juno-init build/api_test build/juno_helper build/juno_helper32
+all: build/libjuno.a build/juno build/juno-init build/api_test build/json_fuzz build/juno_helper build/juno_helper32
 
-build/%.o: %.c src/internal.h src/ns/ns.h include/juno.h
+build/%.o: %.c src/internal.h src/json.h src/ns/ns.h include/juno.h
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) $(INITDEF) -c $< -o $@
+	$(CC) $(CFLAGS) -c $< -o $@
 
 build/libjuno.a: $(OBJS)
 	ar rcs $@ $^
@@ -28,6 +27,9 @@ build/juno: tools/juno.c build/libjuno.a
 build/api_test: tests/api_test.c build/libjuno.a
 	$(CC) $(CFLAGS) -pthread $< build/libjuno.a -o $@
 
+build/json_fuzz: tests/json_fuzz.c src/json.c src/json.h
+	$(CC) $(CFLAGS) tests/json_fuzz.c src/json.c -o $@
+
 build/juno_helper: tests/helper.c
 	@mkdir -p build
 	$(CC) $(CFLAGS) -static $< -o $@
@@ -39,9 +41,23 @@ build/juno_helper32: tests/helper32.c
 
 test: all
 	@export JUNO_TEST_TMP=$$(mktemp -d /tmp/juno-make.XXXXXX); rc=0; \
-	bash tests/run.sh || rc=1; ./build/api_test || rc=1; bash tests/cgroup.sh || rc=1; \
+	bash tests/run.sh || rc=1; ./build/json_fuzz || rc=1; ./build/api_test || rc=1; bash tests/cgroup.sh || rc=1; \
 	bash tests/trial_agent.sh || rc=1; bash tests/trial_mail.sh || rc=1; bash tests/install_test.sh || rc=1; \
-	bash tests/adversarial.sh || rc=1; $(MAKE) -s check-tmp || rc=1; exit $$rc
+	bash tests/adversarial.sh || rc=1; bash tests/events.sh || rc=1; bash tests/policy.sh || rc=1; bash tests/mask.sh || rc=1; bash tests/secrets.sh || rc=1; bash tests/snapshot.sh || rc=1; bash tests/cow.sh || rc=1; bash tests/delegate.sh || rc=1; bash tests/disk.sh || rc=1; bash tests/qemu_dryrun.sh || rc=1; bash tests/backends.sh || rc=1; bash tests/apparmor.sh || rc=1; $(MAKE) -s test-go || rc=1; \
+	$(MAKE) -s check-tmp || rc=1; exit $$rc
+
+# Go client tests (stdlib only); JUNO_BIN picks the juno binary under test. SKIP without a go toolchain.
+JUNO_BIN ?= $(CURDIR)/build/juno
+test-go: all
+	@if ! command -v go >/dev/null 2>&1; then echo "SKIP go-tests - no go toolchain on this host"; exit 0; fi; \
+	d=$$(mktemp -d "$${JUNO_TEST_TMP:-/tmp}/juno-go.XXXXXX"); \
+	(cd go && GOTOOLCHAIN=local JUNO_BIN=$(JUNO_BIN) TMPDIR=$$d go test -count=1 -v ./... >$$d/out 2>&1); rc=$$?; \
+	sed -n 's/^--- PASS: \([A-Za-z0-9_]*\).*/PASS go-\1 - go test/p; s/^--- SKIP: \([A-Za-z0-9_]*\).*/SKIP go-\1 - go test/p; s/^--- FAIL: \([A-Za-z0-9_]*\).*/FAIL go-\1 - go test/p' $$d/out; \
+	if [ $$rc -ne 0 ]; then grep -v '^=== ' $$d/out | head -40; fi; \
+	$(CURDIR)/build/juno rmtree "$$d"; exit $$rc
+
+test-qemu: all
+	@bash tests/qemu_dryrun.sh
 
 test-cgroup: all
 	@bash tests/cgroup.sh
@@ -59,7 +75,7 @@ check-tmp:
 ASAN     := -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer -static-libasan
 AOBJS    := $(SRCS:%.c=build-asan/%.o)
 
-build-asan/%.o: %.c src/internal.h src/ns/ns.h include/juno.h
+build-asan/%.o: %.c src/internal.h src/json.h src/ns/ns.h include/juno.h
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $(INITDEF) $(ASAN) -c $< -o $@
 
@@ -69,19 +85,35 @@ build-asan/libjuno.a: $(AOBJS)
 build-asan/juno: tools/juno.c build-asan/libjuno.a
 	$(CC) $(CFLAGS) $(ASAN) $< build-asan/libjuno.a -o $@
 
+build-asan/json_fuzz: tests/json_fuzz.c src/json.c src/json.h
+	@mkdir -p build-asan
+	$(CC) $(CFLAGS) $(ASAN) tests/json_fuzz.c src/json.c -o $@
+
 build-asan/api_test: tests/api_test.c build-asan/libjuno.a
 	$(CC) $(CFLAGS) $(ASAN) -pthread $< build-asan/libjuno.a -o $@
 
-test-asan: build/juno-init build-asan/juno build-asan/api_test build/juno_helper build/juno_helper32
+test-asan: build/juno-init build-asan/juno build-asan/api_test build-asan/json_fuzz build/juno_helper build/juno_helper32
 	@rm -f build-asan/report.*; rc=0; export JUNO_TEST_TMP=$$(mktemp -d /tmp/juno-make.XXXXXX); \
-	export JUNO_ASAN=1 ASAN_OPTIONS=detect_leaks=1:log_path=$(CURDIR)/build-asan/report UBSAN_OPTIONS=print_stacktrace=1:log_path=$(CURDIR)/build-asan/report; \
+	export JUNO_INIT=$(CURDIR)/build/juno-init JUNO_ASAN=1 ASAN_OPTIONS=detect_leaks=1:log_path=$(CURDIR)/build-asan/report UBSAN_OPTIONS=print_stacktrace=1:log_path=$(CURDIR)/build-asan/report; \
 	JUNO=$(CURDIR)/build-asan/juno bash tests/run.sh || rc=1; \
+	./build-asan/json_fuzz || rc=1; \
 	./build-asan/api_test || rc=1; \
 	JUNO=$(CURDIR)/build-asan/juno bash tests/cgroup.sh || rc=1; \
 	JUNO=$(CURDIR)/build-asan/juno bash tests/trial_agent.sh || rc=1; \
 	JUNO=$(CURDIR)/build-asan/juno bash tests/trial_mail.sh || rc=1; \
 	JUNO=$(CURDIR)/build-asan/juno bash tests/install_test.sh || rc=1; \
 	JUNO=$(CURDIR)/build-asan/juno bash tests/adversarial.sh || rc=1; \
+	JUNO=$(CURDIR)/build-asan/juno bash tests/events.sh || rc=1; \
+	JUNO=$(CURDIR)/build-asan/juno bash tests/policy.sh || rc=1; \
+	JUNO=$(CURDIR)/build-asan/juno bash tests/mask.sh || rc=1; \
+	JUNO=$(CURDIR)/build-asan/juno bash tests/secrets.sh || rc=1; \
+	JUNO=$(CURDIR)/build-asan/juno bash tests/snapshot.sh || rc=1; \
+	JUNO=$(CURDIR)/build-asan/juno bash tests/cow.sh || rc=1; \
+	JUNO=$(CURDIR)/build-asan/juno bash tests/delegate.sh || rc=1; \
+	JUNO=$(CURDIR)/build-asan/juno bash tests/disk.sh || rc=1; \
+	JUNO=$(CURDIR)/build-asan/juno bash tests/qemu_dryrun.sh || rc=1; \
+	JUNO=$(CURDIR)/build-asan/juno bash tests/apparmor.sh || rc=1; \
+	$(MAKE) -s test-go JUNO_BIN=$(CURDIR)/build-asan/juno || rc=1; \
 	$(MAKE) -s check-tmp || rc=1; \
 	if ls build-asan/report.* >/dev/null 2>&1; then echo "FAIL sanitizer-reports - $$(ls build-asan/report.* | wc -l) report files in build-asan/ (first: $$(head -3 $$(ls build-asan/report.* | head -1) | tr '\n' ' '))"; rc=1; \
 	else echo "PASS sanitizer-reports - no ASan/UBSan/LSan report from any process of the suite, including daemons and cell inits"; fi; exit $$rc
@@ -109,4 +141,4 @@ uninstall:
 clean:
 	rm -rf build build-asan
 
-.PHONY: all test test-adversarial test-cgroup test-asan check-tmp install uninstall clean
+.PHONY: all test test-qemu test-go test-adversarial test-cgroup test-asan check-tmp install uninstall clean

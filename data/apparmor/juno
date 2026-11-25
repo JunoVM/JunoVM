@@ -1,0 +1,12 @@
+# Copyright 2026, Dario Casalinuovo.
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# Profile of the juno binary itself: it keeps the user namespaces a rootless cell needs on hosts
+# that only allow them to a named profile, and the change into juno-cell that a spec asks for.
+# It attaches to the installed paths only, never to a build tree:
+#   sudo apparmor_parser -r data/apparmor/juno
+abi <abi/3.0>,
+include <tunables/global>
+profile juno /{usr/,}{local/,}bin/juno flags=(unconfined) {
+  userns,
+  change_profile -> juno-cell,
+}
