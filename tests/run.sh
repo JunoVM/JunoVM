@@ -51,7 +51,7 @@ tr_ifaces() { tail -n +3 | cut -d: -f1 | tr -d ' ' | tr '\n' ' '; }
 # an endless or non-readable source must fail the parse, not load as an empty policy or spec
 printf 'policy = /dev/zero\nroot = host-ro\nargv = true\n' > "$T/fuzz-endless.spec"
 "$JUNO" run --spec "$T/fuzz-endless.spec" --dry-run 2>"$T/fz.err"; rc=$?
-grep -q "fuzz-endless.spec:1: bad value for 'policy'" "$T/fz.err" && [ $rc -ne 0 ]; r=$?
+grep -q "fuzz-endless.spec:1: /dev/zero:1: line longer" "$T/fz.err" && [ $rc -ne 0 ]; r=$?
 chk fuzz-endless-policy "endless source behind a spec key fails the parse, bounded read (rc=$rc)"
 "$JUNO" policy check /dev/zero 2>"$T/fz.err"; rc=$?
 grep -q 'line longer than 8388608 bytes' "$T/fz.err" && [ $rc -ne 0 ]; r=$?

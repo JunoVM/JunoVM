@@ -627,6 +627,8 @@ int juno_spec_set_option(juno_spec *spec, const char *key, const char *value)
 			break;
 		}
 	}
+	/* a handler that reported a specific error (a file: line) keeps it */
+	juno_seterr("%s", "");
 	/* workspace = DIR and broker = SOCKET belong to the agent preset */
 	if (!handler && (!strcmp(key, "workspace") || !strcmp(key, "broker"))) {
 		rc = juno_preset_param(spec, key, value);
@@ -637,9 +639,7 @@ int juno_spec_set_option(juno_spec *spec, const char *key, const char *value)
 		rc = handler(spec, value);
 	}
 
-	/* a handler that reported a specific error (a file: line) keeps it */
-	juno_seterr("%s", "");
-	if (rc)
+	if (rc && !juno_error()[0])
 		juno_seterr("bad value for '%s': '%s'", key, value);
 	return rc;
 }

@@ -835,6 +835,8 @@ static int sh_read_conf(struct sh_opts *o)
 	char *line = NULL;
 	size_t cap = 0;
 	int no_defaults = 0;
+	int lineno = 0;
+	char *key = NULL, *value = NULL;
 
 	if (!home || home[0] != '/')
 		return 0;
@@ -846,8 +848,9 @@ static int sh_read_conf(struct sh_opts *o)
 		return 0;
 	}
 	while (getline(&line, &cap, fp) >= 0) {
-		char *key, *value, *end;
+		char *end;
 
+		lineno++;
 		line[strcspn(line, "\n")] = 0;
 		key = line;
 		while (*key == ' ' || *key == '\t')
@@ -856,7 +859,7 @@ static int sh_read_conf(struct sh_opts *o)
 			continue;
 		value = strchr(key, '=');
 		if (!value) {
-			fprintf(stderr, "juno: %s: expected 'key = value'\n", path);
+			fprintf(stderr, "juno: %s:%d: expected 'key = value'\n", path, lineno);
 			fclose(fp);
 			free(line);
 			return -EINVAL;
@@ -881,7 +884,7 @@ static int sh_read_conf(struct sh_opts *o)
 			else if (strcmp(value, "yes"))
 				goto bad;
 		} else {
-			fprintf(stderr, "juno: %s: unknown key '%s'\n", path, key);
+			fprintf(stderr, "juno: %s:%d: unknown key '%s'\n", path, lineno, key);
 			fclose(fp);
 			free(line);
 			return -EINVAL;
@@ -894,7 +897,7 @@ static int sh_read_conf(struct sh_opts *o)
 	return 0;
 
 bad:
-	fprintf(stderr, "juno: %s: bad value\n", path);
+	fprintf(stderr, "juno: %s:%d: bad value for '%s': '%s'\n", path, lineno, key, value);
 	free(line);
 	fclose(fp);
 	return -EINVAL;
@@ -1484,7 +1487,7 @@ allowed:
 
 	rc = sh_read_conf(&opts);
 	if (rc)
-		return fail("sh.conf", rc);
+		return EXIT_FAILED;
 	home = sh_home();
 	if (!home && !opts.chroot) {
 		fputs("juno: sh: cannot determine the home directory\n", stderr);

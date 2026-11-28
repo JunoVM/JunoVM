@@ -1089,6 +1089,27 @@ static void on_fatal(int sig)
 	_exit(128 + sig);
 }
 
+/* a handler's specific error (a file: profile line) survives juno_spec_set_option */
+static void t_spec_option_error(void)
+{
+	char path[] = "/tmp/juno-sperr-XXXXXX";
+	int fd = mkstemp(path);
+	if (fd < 0) { SKIP("api-spec-option-error", "mkstemp: %s", strerror(errno)); return; }
+	if (write(fd, "read\nnot_a_syscall\n", 19) != 19) { close(fd); unlink(path); FAIL("api-spec-option-error", "write"); return; }
+	close(fd);
+	char val[64]; snprintf(val, sizeof val, "file:%s", path);
+	juno_spec *s = juno_spec_new();
+	int rc = juno_spec_set_option(s, "seccomp", val);
+	const char *e = juno_error();
+	CHECK("api-spec-option-error", rc < 0 && e && strstr(e, ":2:") && strstr(e, "not_a_syscall"),
+	      "rc=%d error='%s'", rc, e ? e : "(null)");
+	rc = juno_spec_set_option(s, "mem", "lots");
+	e = juno_error();
+	CHECK("api-spec-option-generic", rc < 0 && e && strstr(e, "bad value for 'mem'"), "rc=%d error='%s'", rc, e ? e : "(null)");
+	juno_spec_free(s);
+	unlink(path);
+}
+
 int main(void)
 {
 	atexit(cleanup_dirs);
@@ -1096,6 +1117,7 @@ int main(void)
 	signal(SIGFPE, on_fatal); signal(SIGABRT, on_fatal);
 	t_seccomp_filter();	/* pure BPF interpretation, no backend needed */
 	t_seccomp_file_parse();	/* pure parser, no backend needed */
+	t_spec_option_error();	/* pure spec, no backend needed */
 	char probe[1024];
 	if (juno_probe("ns", probe, sizeof probe) != 0) {
 		SKIP("api-all", "namespace backend unavailable: %s", probe);
