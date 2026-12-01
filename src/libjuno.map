@@ -1,0 +1,7 @@
+/* Copyright 2026, Dario Casalinuovo. All rights reserved. */
+JUNO_0.1 {
+	global:
+		juno_*;
+	local:
+		*;
+};

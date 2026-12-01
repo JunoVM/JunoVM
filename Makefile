@@ -1,14 +1,14 @@
 # Copyright 2026, Dario Casalinuovo.
 # SPDX-License-Identifier: LGPL-2.1-or-later
 CC      ?= cc
-CFLAGS  := -std=c11 -D_GNU_SOURCE -O2 -g -Wall -Wextra -Werror -Iinclude
+CFLAGS  := -std=c11 -D_GNU_SOURCE -O2 -g -Wall -Wextra -Werror -fPIC -Iinclude
 SRCS    := src/spec.c src/error.c src/backend.c src/qemu.c src/probe.c src/specfile.c src/json.c src/ctl.c src/supervisor.c \
            src/ns/start.c src/ns/root.c src/ns/dev.c src/ns/idmap.c src/ns/init.c \
            src/ns/harden.c src/ns/seccomp.c src/ns/landlock.c src/ns/cgroup.c \
            src/ns/net.c src/ns/fwd.c src/ns/exec.c src/ns/safe.c src/ns/pasta.c src/ns/egress.c src/ns/proxy.c src/ns/route.c src/secret.c src/preset.c src/up.c src/policy.c src/snapshot.c src/delegate.c src/bclient.c
 OBJS    := $(SRCS:%.c=build/%.o)
 
-all: build/libjuno.a build/juno build/juno-init build/api_test build/json_fuzz build/juno_helper build/juno_helper32
+all: build/libjuno.a build/libjuno.so.0.1.0 build/juno build/juno-init build/api_test build/so_test build/json_fuzz build/juno_helper build/juno_helper32
 
 build/%.o: %.c src/internal.h src/json.h src/ns/ns.h include/juno.h src/ns/sc_names.inc
 	@mkdir -p $(dir $@)
@@ -16,6 +16,13 @@ build/%.o: %.c src/internal.h src/json.h src/ns/ns.h include/juno.h src/ns/sc_na
 
 build/libjuno.a: $(OBJS)
 	ar rcs $@ $^
+
+# shared library: only the juno_* API is exported (src/libjuno.map), everything else stays local
+build/libjuno.so.0.1.0: $(OBJS) src/libjuno.map
+	@mkdir -p build
+	$(CC) $(CFLAGS) -shared -Wl,-soname,libjuno.so.0 -Wl,--version-script=src/libjuno.map $(OBJS) -o $@
+	ln -sf libjuno.so.0.1.0 build/libjuno.so.0
+	ln -sf libjuno.so.0 build/libjuno.so
 
 build/juno-init: tools/init.c
 	@mkdir -p build
@@ -26,6 +33,10 @@ build/juno: tools/juno.c build/libjuno.a
 
 build/api_test: tests/api_test.c build/libjuno.a
 	$(CC) $(CFLAGS) -pthread $< build/libjuno.a -o $@
+
+# links only the public API against the shared library
+build/so_test: tests/so_test.c build/libjuno.so.0.1.0
+	$(CC) $(CFLAGS) $< -Lbuild -ljuno -Wl,-rpath,'$$ORIGIN' -o $@
 
 build/json_fuzz: tests/json_fuzz.c src/json.c src/json.h
 	$(CC) $(CFLAGS) tests/json_fuzz.c src/json.c -o $@
@@ -131,12 +142,16 @@ install: all build/juno.pc
 	install -d $(DESTDIR)$(PREFIX)/libexec/juno
 	install -m 755 build/juno-init $(DESTDIR)$(PREFIX)/libexec/juno/juno-init
 	install -m 644 build/libjuno.a $(DESTDIR)$(PREFIX)/lib/libjuno.a
+	install -m 755 build/libjuno.so.0.1.0 $(DESTDIR)$(PREFIX)/lib/libjuno.so.0.1.0
+	ln -sf libjuno.so.0.1.0 $(DESTDIR)$(PREFIX)/lib/libjuno.so.0
+	ln -sf libjuno.so.0 $(DESTDIR)$(PREFIX)/lib/libjuno.so
 	install -m 644 include/juno.h $(DESTDIR)$(PREFIX)/include/juno.h
 	install -m 644 build/juno.pc $(DESTDIR)$(PREFIX)/lib/pkgconfig/juno.pc
 
 uninstall:
-	rm -f $(DESTDIR)$(PREFIX)/bin/juno $(DESTDIR)$(PREFIX)/libexec/juno/juno-init $(DESTDIR)$(PREFIX)/lib/libjuno.a $(DESTDIR)$(PREFIX)/include/juno.h \
-		$(DESTDIR)$(PREFIX)/lib/pkgconfig/juno.pc
+	rm -f $(DESTDIR)$(PREFIX)/bin/juno $(DESTDIR)$(PREFIX)/libexec/juno/juno-init $(DESTDIR)$(PREFIX)/lib/libjuno.a \
+		$(DESTDIR)$(PREFIX)/lib/libjuno.so.0.1.0 $(DESTDIR)$(PREFIX)/lib/libjuno.so.0 $(DESTDIR)$(PREFIX)/lib/libjuno.so \
+		$(DESTDIR)$(PREFIX)/include/juno.h $(DESTDIR)$(PREFIX)/lib/pkgconfig/juno.pc
 
 clean:
 	rm -rf build build-asan build-fuzz build-fuzz-*
