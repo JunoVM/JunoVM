@@ -87,7 +87,24 @@ win-stubs:
 	$(CC) $(WINFLAGS) src/platform.h && echo "PASS win-stub src/platform.h (Linux form)" || rc=1; \
 	exit $$rc
 
-.PHONY: win-stubs
+# win-core: cross syntax-check the portable core with MinGW.  Windows lacks the
+# POSIX surface the core uses: src/win/include/ holds the header shims and
+# src/win/posix_compat.h (force-included) the missing macros and declarations.
+WINSRCS   := src/spec.c src/specfile.c src/json.c src/policy.c src/secret.c src/preset.c src/qemu.c src/win/posix_compat.c
+WINCOREFLAGS := -std=gnu11 -fsyntax-only -Wall -Werror=implicit-function-declaration -Werror=int-conversion \
+                -Iinclude -Isrc -Isrc/win/include
+
+win-core:
+	@if [ -z "$(WINCC)" ]; then echo "FAIL win-core - no x86_64-w64-mingw32-gcc on PATH"; exit 1; fi; \
+	rc=0; for f in $(WINSRCS); do \
+		if $(WINCC) $(WINCOREFLAGS) -include src/win/posix_compat.h "$$f"; then \
+			echo "PASS win-core $$f"; \
+		else \
+			echo "FAIL win-core $$f"; rc=1; break; \
+		fi; \
+	done; exit $$rc
+
+.PHONY: win-stubs win-core
 
 test-cgroup: all
 	@bash tests/cgroup.sh
