@@ -278,8 +278,8 @@ static int cp_entry(struct cp *c, int sfd, int dfd, const char *name, const stru
 			rc = cp_xattrs(c, nsfd, ndfd, name) || cp_dir(c, nsfd, ndfd, elen, depth + 1);
 			if (!rc && (fchown(ndfd, st->st_uid, st->st_gid) < 0 || fchmod(ndfd, st->st_mode & 07777) < 0))
 				rc = cp_fail(c, errno, "owner or mode of %s: %s", name, strerror(errno));
-			if (!rc)
-				futimens(ndfd, ts);
+			if (!rc && futimens(ndfd, ts) < 0)
+				rc = cp_fail(c, errno, "times of %s: %s", name, strerror(errno));
 		}
 		if (nsfd >= 0)
 			close(nsfd);
@@ -309,8 +309,9 @@ static int cp_entry(struct cp *c, int sfd, int dfd, const char *name, const stru
 			rc = cp_xattrs(c, ifd, ofd, name);
 		if (!rc && fchmod(ofd, st->st_mode & 07777) < 0)
 			rc = cp_fail(c, errno, "mode of %s: %s", name, strerror(errno));
+		if (!rc && futimens(ofd, ts) < 0)
+			rc = cp_fail(c, errno, "times of %s: %s", name, strerror(errno));
 		if (!rc) {
-			futimens(ofd, ts);
 			c->res->bytes += now.st_size;
 		}
 		close(ifd);
@@ -329,7 +330,8 @@ static int cp_entry(struct cp *c, int sfd, int dfd, const char *name, const stru
 			return cp_fail(c, errno, "symlink %s: %s", name, strerror(errno));
 		if (fchownat(dfd, name, st->st_uid, st->st_gid, AT_SYMLINK_NOFOLLOW) < 0)
 			return cp_fail(c, errno, "owner of %s: %s", name, strerror(errno));
-		utimensat(dfd, name, ts, AT_SYMLINK_NOFOLLOW);
+		if (utimensat(dfd, name, ts, AT_SYMLINK_NOFOLLOW) < 0)
+			return cp_fail(c, errno, "times of %s: %s", name, strerror(errno));
 		return 0;
 	}
 	/* device nodes (overlay whiteouts are 0:0), fifos, sockets */
@@ -338,7 +340,8 @@ static int cp_entry(struct cp *c, int sfd, int dfd, const char *name, const stru
 	if (fchownat(dfd, name, st->st_uid, st->st_gid, AT_SYMLINK_NOFOLLOW) < 0 ||
 	    fchmodat(dfd, name, st->st_mode & 07777, 0) < 0)
 		return cp_fail(c, errno, "owner or mode of %s: %s", name, strerror(errno));
-	utimensat(dfd, name, ts, AT_SYMLINK_NOFOLLOW);
+	if (utimensat(dfd, name, ts, AT_SYMLINK_NOFOLLOW) < 0)
+		return cp_fail(c, errno, "times of %s: %s", name, strerror(errno));
 	return 0;
 }
 

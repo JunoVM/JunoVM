@@ -156,7 +156,11 @@ static void relay(int client, int upstream, const char *initial, size_t initial_
 {
 	char buf[RELAY_BUF_SIZE];
 	int open_side[2] = { 1, 1 };
+	int idle_ms = 300000;
+	const char *ie = getenv("JUNO_PROXY_IDLE_MS");
 
+	if (ie && atoi(ie) > 0)
+		idle_ms = atoi(ie);
 	if (initial_len && write_all(upstream, initial, initial_len) == 0)
 		*bytes_up += initial_len;
 
@@ -166,7 +170,13 @@ static void relay(int client, int upstream, const char *initial, size_t initial_
 			{ open_side[1] ? upstream : -1, POLLIN, 0 },
 		};
 
-		if (poll(fds, 2, -1) < 0 && errno != EINTR)
+		int pr = poll(fds, 2, idle_ms);
+
+		if (pr == 0) {
+			ns_proxy_log("proxy: CONNECT idle %d ms, closing\n", idle_ms);
+			break;
+		}
+		if (pr < 0 && errno != EINTR)
 			break;
 		for (int side = 0; side < 2; side++) {
 			int from = side ? upstream : client;

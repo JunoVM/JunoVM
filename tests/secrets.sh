@@ -122,6 +122,25 @@ waitfor "[ \"\$(pgrep -fc \"s_client.*-\"\"connect 127.0.0.1:$PORT\")\" -eq 0 ]"
 [ "$seen" = 0 ] && [ "$gone" = 0 ] && [ "$el" -lt 8000 ]; r=$?
 chk route-idle-kills-tls-helper "stall cut in ${el} ms (code $o): helper seen during the stall=$([ "$seen" = 0 ] && echo yes || echo no), gone after=$([ "$gone" = 0 ] && echo yes || echo no)"
 
+# --- proxy CONNECT idle ------------------------------------------------------------------------------
+python3 -I -c 'import socket,sys,time
+s=socket.socket(); s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1); s.bind(("127.0.0.1",0)); s.listen(4)
+open(sys.argv[1],"w").write(str(s.getsockname()[1]))
+c=[]
+while True:
+    c.append(s.accept()[0])' "$T/silent.port" & SIL=$!
+EXTRA_CLEANUP='kill $SRV $SIL 2>/dev/null'
+waitfor '[ -s "$T/silent.port" ]' 10
+SP=$(cat "$T/silent.port")
+JUNO_PROXY_IDLE_MS=1200 named px5 -d --egress-proxy-allow "127.0.0.1:$SP" -- sleep 300
+waitfor 'psl | grep -q "^px5 .*running"' 10
+t0=$(date +%s%N)
+o=$(timeout 25 "$JUNO" exec px5 -- sh -c "(printf 'CONNECT 127.0.0.1:$SP HTTP/1.1\\r\\nHost: 127.0.0.1:$SP\\r\\n\\r\\n'; sleep 5) | $BB nc 127.0.0.1 3128" 2>&1 | head -1 | tr -d '\r')
+el=$(( ($(date +%s%N) - t0) / 1000000 ))
+lg=$("$JUNO" logs px5 2>&1)
+echo "$o" | grep -q ' 200' && echo "$lg" | grep -q 'CONNECT idle 1200 ms'; r=$?
+chk proxy-connect-idle-closes "a silent CONNECT tunnel is cut by the 1.2 s idle override, not held until the client leaves (${el} ms): [$o]"
+
 # --- refusals ---------------------------------------------------------------------------------------
 o=$(cx2 curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:3128/route/nope/x")
 [ "$o" = 404 ]; r=$?; chk route-unknown-404 "unknown route name: $o"
