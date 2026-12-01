@@ -449,7 +449,7 @@ int main(int argc, char **argv)
 	}
 	if (!strcmp(argv[1], "mknod") && argc > 2) return report_bool("mknod", mknod(argv[2], S_IFCHR | 0600, makedev(1, 3)) == 0);
 	if (!strcmp(argv[1], "kmod")) return report_bool("init_module", syscall(SYS_init_module, NULL, 0, "") == 0);
-	if (!strcmp(argv[1], "bpf")) return report_bool("bpf", syscall(SYS_bpf, 0, NULL, 0) >= 0 || errno != EPERM);
+	if (!strcmp(argv[1], "bpf")) return report_bool("bpf", syscall(SYS_bpf, 0, NULL, 0) >= 0 || (errno != EPERM && errno != ENOSYS));
 	if (!strcmp(argv[1], "raiselimit")) {
 		struct rlimit r;
 		getrlimit(RLIMIT_NOFILE, &r);
@@ -484,7 +484,7 @@ int main(int argc, char **argv)
 	}
 	if (!strcmp(argv[1], "keyctl"))
 		return report("keyctl", syscall(SYS_keyctl, 0 /* GET_KEYRING_ID */, -3, 0) >= 0 ||
-			errno != EPERM ? 0 : -1);
+			(errno != EPERM && errno != ENOSYS) ? 0 : -1);
 	if (!strcmp(argv[1], "mount"))
 		return report("mount", mount("tmpfs", "/tmp", "tmpfs", 0, NULL));
 	if (!strcmp(argv[1], "mountany")) return report_bool("mount", mount("tmpfs", argc > 2 ? argv[2] : "/work", "tmpfs", 0, NULL) == 0);

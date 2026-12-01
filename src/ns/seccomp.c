@@ -6,6 +6,7 @@
 #include <fcntl.h>
 #include <linux/audit.h>
 #include <linux/filter.h>
+#include <linux/capability.h>
 #include <linux/seccomp.h>
 #include <sched.h>
 #include <stddef.h>
@@ -161,65 +162,26 @@ static const long deny_default[] = {
 #endif
 };
 
-static const long deny_strict[] = {
-#ifdef __NR_unshare
-	N(__NR_unshare),
-#endif
-#ifdef __NR_mount
-	N(__NR_mount),
-#endif
-#ifdef __NR_umount2
-	N(__NR_umount2),
-#endif
-#ifdef __NR_pivot_root
-	N(__NR_pivot_root),
-#endif
-#ifdef __NR_chroot
-	N(__NR_chroot),
-#endif
-#ifdef __NR_move_mount
-	N(__NR_move_mount),
-#endif
-#ifdef __NR_open_tree
-	N(__NR_open_tree),
-#endif
-#ifdef __NR_fsopen
-	N(__NR_fsopen),
-#endif
-#ifdef __NR_fsconfig
-	N(__NR_fsconfig),
-#endif
-#ifdef __NR_fsmount
-	N(__NR_fsmount),
-#endif
-#ifdef __NR_fspick
-	N(__NR_fspick),
-#endif
-#ifdef __NR_mount_setattr
-	N(__NR_mount_setattr),
-#endif
-#ifdef __NR_ptrace
-	N(__NR_ptrace),
-#endif
-#ifdef __NR_process_vm_readv
-	N(__NR_process_vm_readv),
-#endif
-#ifdef __NR_process_vm_writev
-	N(__NR_process_vm_writev),
-#endif
-#ifdef __NR_setns
-	N(__NR_setns),
-#endif
-#ifdef __NR_sethostname
-	N(__NR_sethostname),
-#endif
-#ifdef __NR_setdomainname
-	N(__NR_setdomainname),
-#endif
-};
 
 /* allowlist profile: the syscalls a normal payload needs (Docker default-profile
  * categories), minus io_uring and everything on the deny lists above */
+/* mount and identity calls: allowed when the cell may nest (an inner start needs them),
+ * otherwise answered EPERM like a container without CAP_SYS_ADMIN, not ENOSYS */
+/* set by ns_seccomp_apply when the cell keeps CAP_SYS_ADMIN: mounts then pass (never under strict) */
+static int mount_cap;
+
+static const long nest_native[] = {
+#define M(x) N(__NR_##x),
+	M(mount) M(umount2) M(pivot_root) M(chroot) M(setns) M(sethostname) M(setdomainname)
+#ifdef __NR_open_tree
+	M(open_tree) M(move_mount) M(fsopen) M(fsconfig) M(fsmount) M(fspick)
+#endif
+#ifdef __NR_mount_setattr
+	M(mount_setattr)
+#endif
+#undef M
+};
+
 static const long allow_default[] = {
 #ifdef __NR_read
 	N(__NR_read),
@@ -319,6 +281,15 @@ static const long allow_default[] = {
 #endif
 #ifdef __NR_flock
 	N(__NR_flock),
+#endif
+#ifdef __NR_seccomp
+	N(__NR_seccomp),	/* a filter can only narrow: lets an inner start add its own */
+#endif
+#ifdef __NR_chmod
+	N(__NR_chmod),
+#endif
+#ifdef __NR_fchmodat2
+	N(__NR_fchmodat2),
 #endif
 #ifdef __NR_fchmod
 	N(__NR_fchmod),
@@ -909,12 +880,11 @@ static const long deny_default_i386[] = {
 	425, 426, 427, 349, 341, 438, 440, 317, 274, 294, 276, 111, 103, 169, 86, 62, 135, 149, 338,
 	404, 405,
 };
-static const long deny_strict_i386[] = {
-	21, 22, 52, 217, 61, 429, 428, 430, 431, 432, 433, 442, 26, 347, 348, 346, 74, 121, 310,
-};
+/* i386: mount umount2 pivot_root chroot setns sethostname setdomainname, new mount API */
+static const long nest_i386[] = { 21, 52, 217, 61, 346, 74, 121, 428, 429, 430, 431, 432, 433, 442 };
 /* the allowlist's own i386 numbers, hard-coded the same way */
 static const long allow_default_i386[] = {
-	3, 4, 6, 300, 383, 100, 99, 5, 295, 19, 180, 181, 145, 146, 333, 334,
+	354, 3, 4, 6, 300, 383, 100, 99, 5, 295, 19, 180, 181, 145, 146, 333, 334,
 	41, 63, 330, 55, 54, 324, 93, 92, 118, 148, 314, 187, 377, 143, 94, 306,
 	298, 60, 320, 33, 307, 85, 305, 183, 12, 133, 38, 302, 353, 9, 303, 83,
 	304, 10, 301, 14, 297, 39, 296, 40, 141, 220, 250, 436, 225, 42, 331, 332,
@@ -1045,82 +1015,7 @@ static int add_namespace_checks(struct prog *prog, int profile, long clone_nr, l
 	return 0;
 }
 
-#ifdef __x86_64__
-static int add_i386_branch(struct prog *prog, int profile, int nesting, int *label_pos)
-{
-	if (emit_return(prog, SECCOMP_RET_ALLOW))
-		return -1;
 
-	label_pos[L_I386] = prog->count;
-	if (emit_load(prog, offsetof(struct seccomp_data, nr)))
-		return -1;
-	if (!nesting) {
-		if (emit_jeq(prog, I386_NR_CLONE3, L_NOSYS, 0))
-			return -1;
-		if (add_namespace_checks(prog, profile, I386_CLONE, I386_UNSHARE, L_ALLOW, L_EPERM))
-			return -1;
-	}
-	if (add_personality_check(prog, I386_NR_PERSONALITY, L_ALLOW, L_EPERM))
-		return -1;
-	if (add_deny_list(prog, deny_default_i386, sizeof deny_default_i386 / sizeof *deny_default_i386, L_EPERM))
-		return -1;
-	if (profile == JUNO_SECCOMP_STRICT &&
-	    add_deny_list(prog, deny_strict_i386, sizeof deny_strict_i386 / sizeof *deny_strict_i386, L_EPERM))
-		return -1;
-	return 0;
-}
-#endif
-
-static int add_prologue(struct prog *prog, int compat32)
-{
-	if (emit_load(prog, offsetof(struct seccomp_data, arch)))
-		return -1;
-#ifdef __x86_64__
-	if (compat32 && emit_jeq(prog, AUDIT_ARCH_I386, L_I386, 0))
-		return -1;
-#else
-	(void)compat32;
-#endif
-	if (emit_jeq(prog, JUNO_AUDIT_ARCH, 0, L_KILL))
-		return -1;
-	return emit_load(prog, offsetof(struct seccomp_data, nr));
-}
-
-static int add_native_rules(struct prog *prog, int profile, int nesting)
-{
-#ifdef __x86_64__
-	/* x32 syscalls share the arch value but would dodge the number list */
-	if (emit(prog, BPF_JMP | BPF_JSET | BPF_K, X32_SYSCALL_BIT, L_KILL, 0))
-		return -1;
-#endif
-	/* clone3 flags live in memory, so make glibc fall back to clone() */
-#ifdef __NR_clone3
-	if (!nesting && emit_jeq(prog, __NR_clone3, L_NOSYS, 0))
-		return -1;
-#endif
-	if (!nesting) {
-#ifdef __NR_clone
-		if (profile == JUNO_SECCOMP_STRICT
-		    ? add_mask_check(prog, __NR_clone, ANY_NEW_NAMESPACE, L_ALLOW, L_EPERM)
-		    : add_mask_check(prog, __NR_clone, CLONE_NEWUSER, L_ALLOW, L_EPERM))
-			return -1;
-#endif
-#ifdef __NR_unshare
-		if (profile != JUNO_SECCOMP_STRICT && add_mask_check(prog, __NR_unshare, CLONE_NEWUSER, L_ALLOW, L_EPERM))
-			return -1;
-#endif
-	}
-#ifdef __NR_personality
-	if (add_personality_check(prog, __NR_personality, L_ALLOW, L_EPERM))
-		return -1;
-#endif
-	if (add_deny_list(prog, deny_default, sizeof deny_default / sizeof *deny_default, L_EPERM))
-		return -1;
-	if (profile == JUNO_SECCOMP_STRICT &&
-	    add_deny_list(prog, deny_strict, sizeof deny_strict / sizeof *deny_strict, L_EPERM))
-		return -1;
-	return 0;
-}
 
 /* turn label ids into relative jump distances; a jump must go forward and fit in a byte */
 static int resolve_jumps(struct prog *prog, const int *label_pos, int rule_count)
@@ -1182,24 +1077,25 @@ static int allow_native_section(struct prog *prog, int *label_pos, int nesting, 
 		return -1;
 	stubs++;
 #endif
-	if (!nesting) {
+	/* nesting < 0 is strict: no new namespace of any kind, no unshare */
+	if (nesting <= 0) {
 #ifdef __NR_clone3
 		if (emit_jeq(prog, __NR_clone3, L_NOSYS_N, 0))
 			return -1;
 #endif
-#ifdef __NR_clone
-		if (add_mask_check(prog, __NR_clone, CLONE_NEWUSER, L_ALLOW_N, L_EPERM_N))
+		if (nesting < 0 && emit_jeq(prog, __NR_unshare, L_EPERM_N, 0))
 			return -1;
-#endif
-#ifdef __NR_unshare
-		if (add_mask_check(prog, __NR_unshare, CLONE_NEWUSER, L_ALLOW_N, L_EPERM_N))
+		if (add_namespace_checks(prog, nesting < 0 ? JUNO_SECCOMP_STRICT : JUNO_SECCOMP_DEFAULT,
+					 __NR_clone, __NR_unshare, L_ALLOW_N, L_EPERM_N))
 			return -1;
-#endif
 	}
 #ifdef __NR_personality
 	if (add_personality_check(prog, __NR_personality, L_ALLOW_N, L_EPERM_N))
 		return -1;
 #endif
+	if (add_deny_list(prog, nest_native, sizeof nest_native / sizeof *nest_native,
+			  nesting > 0 || (nesting == 0 && mount_cap) ? L_ALLOW_N : L_EPERM_N))
+		return -1;
 	/* learn: the deny list keeps answering ENOSYS exactly as under allowlist, so nothing
 	 * the default profile denies is ever notified or continued */
 	if (learn && add_deny_list(prog, deny_default, sizeof deny_default / sizeof *deny_default, L_NOSYS_N))
@@ -1233,14 +1129,19 @@ static int allow_i386_section(struct prog *prog, int *label_pos, int nesting, in
 {
 	if (emit_load(prog, offsetof(struct seccomp_data, nr)))
 		return -1;
-	if (!nesting) {
+	if (nesting <= 0) {
 		if (emit_jeq(prog, I386_NR_CLONE3, L_NOSYS_I, 0))
 			return -1;
-		if (add_namespace_checks(prog, JUNO_SECCOMP_DEFAULT, I386_CLONE, I386_UNSHARE,
-					 L_ALLOW_I, L_EPERM_I))
+		if (nesting < 0 && emit_jeq(prog, I386_UNSHARE, L_EPERM_I, 0))
+			return -1;
+		if (add_namespace_checks(prog, nesting < 0 ? JUNO_SECCOMP_STRICT : JUNO_SECCOMP_DEFAULT,
+					 I386_CLONE, I386_UNSHARE, L_ALLOW_I, L_EPERM_I))
 			return -1;
 	}
 	if (add_personality_check(prog, I386_NR_PERSONALITY, L_ALLOW_I, L_EPERM_I))
+		return -1;
+	if (add_deny_list(prog, nest_i386, sizeof nest_i386 / sizeof *nest_i386,
+			  nesting > 0 || (nesting == 0 && mount_cap) ? L_ALLOW_I : L_EPERM_I))
 		return -1;
 	if (learn && add_deny_list(prog, deny_default_i386,
 				   sizeof deny_default_i386 / sizeof *deny_default_i386, L_NOSYS_I))
@@ -1373,45 +1274,15 @@ int ns_seccomp_build_file(const long *nrs, int nn, const long *nrs32, int nn32, 
 
 int ns_seccomp_build(int profile, int nesting, int compat32, struct sock_filter *out, int *out_count)
 {
-	struct prog prog;
-	int label_pos[L_COUNT] = { 0 };
-	int rule_count;
-
-	memset(&prog, 0, sizeof prog);
 #ifndef __x86_64__
 	if (compat32)
 		return -ENOTSUP;
 #endif
-	if (profile == JUNO_SECCOMP_ALLOWLIST || profile == JUNO_SECCOMP_LEARN)
-		return build_allowlist(nesting, compat32, profile == JUNO_SECCOMP_LEARN, 0,
-				       NULL, 0, NULL, 0, out, out_count);
 	if (profile == JUNO_SECCOMP_FILE)	/* no extra names: the plain allowlist */
 		return ns_seccomp_build_file(NULL, 0, NULL, 0, nesting, compat32, out, out_count);
-
-	if (add_prologue(&prog, compat32) || add_native_rules(&prog, profile, nesting))
-		return -E2BIG;
-#ifdef __x86_64__
-	if (compat32 && add_i386_branch(&prog, profile, nesting, label_pos))
-		return -E2BIG;
-#endif
-
-	rule_count = prog.count;
-	label_pos[L_ALLOW] = rule_count;
-	label_pos[L_EPERM] = rule_count + 1;
-	label_pos[L_NOSYS] = rule_count + 2;
-	label_pos[L_KILL] = rule_count + 3;
-	if (emit_return(&prog, SECCOMP_RET_ALLOW) ||
-	    emit_return(&prog, SECCOMP_RET_ERRNO | EPERM) ||
-	    emit_return(&prog, SECCOMP_RET_ERRNO | ENOSYS) ||
-	    emit_return(&prog, SECCOMP_RET_KILL_PROCESS))
-		return -E2BIG;
-
-	if (resolve_jumps(&prog, label_pos, rule_count))
-		return -E2BIG;
-
-	memcpy(out, prog.insn, sizeof(struct sock_filter) * prog.count);
-	*out_count = prog.count;
-	return 0;
+	/* every profile is the allowlist; strict never nests and denies all new namespaces */
+	return build_allowlist(profile == JUNO_SECCOMP_STRICT ? -1 : nesting, compat32,
+			       profile == JUNO_SECCOMP_LEARN, 0, NULL, 0, NULL, 0, out, out_count);
 }
 
 int ns_seccomp_apply(struct ns_ctx *c)
@@ -1424,6 +1295,7 @@ int ns_seccomp_apply(struct ns_ctx *c)
 	if (s->seccomp == JUNO_SECCOMP_OFF)
 		return 0;
 
+	mount_cap = !!(s->keepcaps & (1ULL << CAP_SYS_ADMIN));
 	if (s->seccomp == JUNO_SECCOMP_FILE)
 		err = ns_seccomp_build_file(s->seccomp_nrs, s->seccomp_nn, s->seccomp_nrs32,
 					    s->seccomp_nn32, s->nesting, s->compat32, insns, &count);

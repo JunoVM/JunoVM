@@ -126,7 +126,7 @@ if [ -n "$ADV32" ]; then
 	o=$(J --compat32 --bind-ro "$ADV32:/a32" -- /a32 m)
 	case "$o" in "clone3-newuser-mount EPERM"|"clone3-newuser-mount ENOSYS") r=0;; *) r=1;; esac; chk compat32-clone3-userns "i386 clone3(CLONE_NEWUSER) then mount with nesting off: $o"
 	o=$(J --compat32 --bind-ro "$ADV32:/a32" -- /a32 i)
-	[ "$o" = "io_uring EPERM" ]; r=$?; chk compat32-io_uring "i386 io_uring_setup: $o"
+	[ "$o" = "io_uring ENOSYS" ]; r=$?; chk compat32-io_uring "i386 io_uring_setup (unlisted, ENOSYS): $o"
 else skp compat32-clone3-userns "cannot build a 32-bit program"; fi
 
 # --- mounts under CAP_SYS_ADMIN ---------------------------------------------------

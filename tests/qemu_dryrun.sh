@@ -46,7 +46,7 @@ reject publish-no-nat "needs net = nat" --publish 8080:80
 reject delegate "'delegate' is ns-only" --delegate
 reject comma-bind "comma" --bind /a,b:/x
 reject image-with-dir "qemu.image" --qemu.image /i.qcow2 --root dir:/r
-reject bad-backend "bad value for 'backend'" --backend vmware
+reject bad-backend "unknown backend 'vmware'" --backend vmware
 reject bad-cpus "bad value" --qemu.cpus 0
 reject bad-machine "bad value" --qemu.machine 'a,b'
 

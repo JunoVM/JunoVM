@@ -17,6 +17,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sched.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -523,102 +525,10 @@ static unsigned bpf_run(const struct sock_filter *f, int n, const struct seccomp
 #define A_NOSYS (SECCOMP_RET_ERRNO | ENOSYS)
 #define A_KILL SECCOMP_RET_KILL_PROCESS
 
-struct bcase {
-	unsigned arch;
-	int nr;
-	unsigned long long a0;
-	unsigned want_default, want_strict;
-	int compat, nesting;
-	const char *what;
-};
-
 static void t_seccomp_filter(void)
 {
 #ifdef __x86_64__
 	enum { A64 = AUDIT_ARCH_X86_64, I386 = AUDIT_ARCH_I386, AA64 = 0xC00000B7 };
-	static const struct bcase cases[] = {
-		{ A64, 0, 0, A_ALLOW, A_ALLOW, 0, 0, "x86_64 read" },
-		{ A64, 321, 0, A_EPERM, A_EPERM, 0, 0, "x86_64 bpf" },
-		{ A64, 165, 0, A_ALLOW, A_EPERM, 0, 0, "x86_64 mount" },
-		{ A64, 101, 0, A_ALLOW, A_EPERM, 0, 0, "x86_64 ptrace" },
-		{ A64, 435, 0, A_NOSYS, A_NOSYS, 0, 0, "x86_64 clone3" },
-		{ A64, 435, 0, A_ALLOW, A_ALLOW, 0, 1, "x86_64 clone3 with nesting" },
-		{ A64, 272, 0x10000000, A_EPERM, A_EPERM, 0, 0, "x86_64 unshare(NEWUSER)" },
-		{ A64, 272, 0x00020000, A_ALLOW, A_EPERM, 0, 0, "x86_64 unshare(NEWNS)" },
-		{ A64, 272, 0x10000000, A_ALLOW, A_EPERM, 0, 1, "x86_64 unshare(NEWUSER) with nesting" },
-		{ A64, 56, 0x10000000, A_EPERM, A_EPERM, 0, 0, "x86_64 clone(NEWUSER)" },
-		{ A64, 0x40000000, 0, A_KILL, A_KILL, 0, 0, "x32 read" },
-		{ A64, 0x40000000 | 321, 0, A_KILL, A_KILL, 1, 0, "x32 bpf with compat32" },
-		{ AA64, 0, 0, A_KILL, A_KILL, 0, 0, "aarch64 read" },
-		{ I386, 3, 0, A_KILL, A_KILL, 0, 0, "i386 read, native only" },
-		{ I386, 3, 0, A_ALLOW, A_ALLOW, 1, 0, "i386 read" },
-		{ I386, 357, 0, A_EPERM, A_EPERM, 1, 0, "i386 bpf" },
-		{ I386, 21, 0, A_ALLOW, A_EPERM, 1, 0, "i386 mount" },
-		{ I386, 26, 0, A_ALLOW, A_EPERM, 1, 0, "i386 ptrace" },
-		{ I386, 310, 0x10000000, A_EPERM, A_EPERM, 1, 0, "i386 unshare(NEWUSER)" },
-		{ I386, 120, 0x10000000, A_EPERM, A_EPERM, 1, 0, "i386 clone(NEWUSER)" },
-		{ I386, 310, 0x10000000, A_ALLOW, A_EPERM, 1, 1, "i386 unshare(NEWUSER) with nesting" },
-		{ A64, 321, 0, A_EPERM, A_EPERM, 1, 0, "x86_64 bpf with compat32" },
-		{ A64, 0, 0, A_ALLOW, A_ALLOW, 1, 0, "x86_64 read with compat32" },
-		{ A64, 425, 0, A_EPERM, A_EPERM, 0, 0, "x86_64 io_uring_setup" },
-		{ A64, 426, 0, A_EPERM, A_EPERM, 0, 0, "x86_64 io_uring_enter" },
-		{ A64, 427, 0, A_EPERM, A_EPERM, 0, 0, "x86_64 io_uring_register" },
-		{ A64, 312, 0, A_EPERM, A_EPERM, 0, 0, "x86_64 kcmp" },
-		{ A64, 303, 0, A_EPERM, A_EPERM, 0, 0, "x86_64 name_to_handle_at" },
-		{ A64, 438, 0, A_EPERM, A_EPERM, 0, 0, "x86_64 pidfd_getfd" },
-		{ A64, 440, 0, A_EPERM, A_EPERM, 0, 0, "x86_64 process_madvise" },
-		{ A64, 279, 0, A_EPERM, A_EPERM, 0, 0, "x86_64 move_pages" },
-		{ A64, 237, 0, A_EPERM, A_EPERM, 0, 0, "x86_64 mbind" },
-		{ A64, 256, 0, A_EPERM, A_EPERM, 0, 0, "x86_64 migrate_pages" },
-		{ A64, 238, 0, A_EPERM, A_EPERM, 0, 0, "x86_64 set_mempolicy" },
-		{ A64, 153, 0, A_EPERM, A_EPERM, 0, 0, "x86_64 vhangup" },
-		{ A64, 103, 0, A_EPERM, A_EPERM, 0, 0, "x86_64 syslog" },
-		{ A64, 180, 0, A_EPERM, A_EPERM, 0, 0, "x86_64 nfsservctl" },
-		{ A64, 134, 0, A_EPERM, A_EPERM, 0, 0, "x86_64 uselib" },
-		{ A64, 136, 0, A_EPERM, A_EPERM, 0, 0, "x86_64 ustat" },
-		{ A64, 139, 0, A_EPERM, A_EPERM, 0, 0, "x86_64 sysfs" },
-		{ A64, 156, 0, A_EPERM, A_EPERM, 0, 0, "x86_64 _sysctl" },
-		{ A64, 300, 0, A_EPERM, A_EPERM, 0, 0, "x86_64 fanotify_init" },
-		{ A64, 135, 0, A_ALLOW, A_ALLOW, 0, 0, "x86_64 personality(0)" },
-		{ A64, 135, 0xffffffffu, A_ALLOW, A_ALLOW, 0, 0, "x86_64 personality(query)" },
-		{ A64, 135, 8, A_EPERM, A_EPERM, 0, 0, "x86_64 personality(8)" },
-		{ A64, 135, 0x0400000, A_EPERM, A_EPERM, 0, 1, "x86_64 personality(ADDR_NO_RANDOMIZE) with nesting" },
-		{ A64, 272, 0x00020000, A_ALLOW, A_EPERM, 0, 0, "x86_64 unshare(NEWNS) strict" },
-		{ A64, 56, 0x00020000, A_ALLOW, A_EPERM, 0, 0, "x86_64 clone(NEWNS) strict" },
-		{ A64, 56, 0x02000000, A_ALLOW, A_EPERM, 0, 0, "x86_64 clone(NEWCGROUP) strict" },
-		{ A64, 56, 0x40000000, A_ALLOW, A_EPERM, 0, 0, "x86_64 clone(NEWNET) strict" },
-		{ A64, 56, 0x00000011, A_ALLOW, A_ALLOW, 0, 0, "x86_64 clone(SIGCHLD) strict" },
-		{ I386, 425, 0, A_EPERM, A_EPERM, 1, 0, "i386 io_uring_setup" },
-		{ I386, 349, 0, A_EPERM, A_EPERM, 1, 0, "i386 kcmp" },
-		{ I386, 435, 0, A_NOSYS, A_NOSYS, 1, 0, "i386 clone3" },
-		{ I386, 435, 0, A_ALLOW, A_ALLOW, 1, 1, "i386 clone3 with nesting" },
-		{ I386, 103, 0, A_EPERM, A_EPERM, 1, 0, "i386 syslog" },
-		{ I386, 136, 6, A_EPERM, A_EPERM, 1, 0, "i386 personality(6)" },
-		{ I386, 136, 0, A_ALLOW, A_ALLOW, 1, 0, "i386 personality(0)" },
-		{ I386, 310, 0x00020000, A_ALLOW, A_EPERM, 1, 0, "i386 unshare(NEWNS) strict" },
-		{ I386, 120, 0x40000000, A_ALLOW, A_EPERM, 1, 0, "i386 clone(NEWNET) strict" },
-	};
-	int bad = 0, total = 0;
-	char first[200] = "";
-	for (int prof = JUNO_SECCOMP_DEFAULT; prof <= JUNO_SECCOMP_STRICT; prof++)
-		for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
-			const struct bcase *c = &cases[i];
-			struct sock_filter f[MAX_FILTER];
-			int n = 0;
-			if (ns_seccomp_build(prof, c->nesting, c->compat, f, &n)) {
-				bad++;
-				continue;
-			}
-			struct seccomp_data d = { .nr = c->nr, .arch = c->arch, .args = { c->a0 } };
-			unsigned got = bpf_run(f, n, &d), want = prof == JUNO_SECCOMP_STRICT ? c->want_strict : c->want_default;
-			total++;
-			if (got != want) {
-				if (!first[0]) snprintf(first, sizeof first, "%s (%s): got %#x want %#x", c->what,
-					prof == JUNO_SECCOMP_STRICT ? "strict" : "default", got, want);
-				bad++;
-			}
-		}
-	CHECK("api-seccomp-filter-interpreted", bad == 0, "%d (arch, nr, profile) cases through a BPF interpreter, %d wrong %s", total, bad, first);
 	/* the allowlist profile: default action ENOSYS, the default profile's argument checks on top */
 	static const struct acase {
 		unsigned arch;
@@ -631,7 +541,7 @@ static void t_seccomp_filter(void)
 		{ A64, 0, 0, 0, 0, A_ALLOW, "x86_64 read" },
 		{ A64, 321, 0, 0, 0, A_NOSYS, "x86_64 bpf" },
 		{ A64, 450, 0, 0, 0, A_NOSYS, "x86_64 450" },
-		{ A64, 165, 0, 0, 0, A_NOSYS, "x86_64 mount" },
+		{ A64, 165, 0, 0, 0, A_EPERM, "x86_64 mount (EPERM)" },
 		{ A64, 101, 0, 0, 0, A_NOSYS, "x86_64 ptrace" },
 		{ A64, 425, 0, 0, 0, A_NOSYS, "x86_64 io_uring_setup" },
 		{ A64, 435, 0, 0, 0, A_NOSYS, "x86_64 clone3" },
@@ -651,7 +561,7 @@ static void t_seccomp_filter(void)
 		{ I386, 3, 0, 0, 0, A_KILL, "i386 read, native only" },
 		{ I386, 20, 0, 1, 0, A_ALLOW, "i386 getpid" },
 		{ I386, 357, 0, 1, 0, A_NOSYS, "i386 bpf" },
-		{ I386, 21, 0, 1, 0, A_NOSYS, "i386 mount" },
+		{ I386, 21, 0, 1, 0, A_EPERM, "i386 mount (EPERM)" },
 		{ I386, 103, 0, 1, 0, A_NOSYS, "i386 syslog" },
 		{ I386, 310, 0x10000000, 1, 0, A_EPERM, "i386 unshare(NEWUSER)" },
 		{ I386, 310, 0x00020000, 1, 0, A_ALLOW, "i386 unshare(NEWNS)" },
@@ -660,9 +570,8 @@ static void t_seccomp_filter(void)
 		{ I386, 136, 6, 1, 0, A_EPERM, "i386 personality(6)" },
 		{ I386, 136, 0, 1, 0, A_ALLOW, "i386 personality(0)" },
 	};
-	bad = 0;
-	total = 0;
-	first[0] = 0;
+	int bad = 0, total = 0;
+	char first[200] = "";
 	for (size_t i = 0; i < sizeof acases / sizeof *acases; i++) {
 		const struct acase *c = &acases[i];
 		struct sock_filter f[MAX_FILTER];
@@ -694,7 +603,7 @@ static void t_seccomp_filter(void)
 		{ A64, 450, 0, 1, 0, SECCOMP_RET_USER_NOTIF, "x86_64 unlisted 450 with compat32" },
 		{ AA64, 63, 0, 0, 0, A_KILL, "aarch64 read (foreign arch)" },
 		{ I386, 3, 0, 1, 0, A_ALLOW, "i386 read" },
-		{ I386, 21, 0, 1, 0, SECCOMP_RET_USER_NOTIF, "i386 unlisted mount" },
+		{ I386, 17, 0, 1, 0, SECCOMP_RET_USER_NOTIF, "i386 unlisted break" },
 		{ I386, 435, 0, 1, 0, A_NOSYS, "i386 clone3 still ENOSYS" },
 		{ I386, 357, 0, 1, 0, A_NOSYS, "i386 bpf" },
 		{ I386, 103, 0, 1, 0, A_NOSYS, "i386 syslog" },
@@ -726,6 +635,32 @@ static void t_seccomp_filter(void)
 	ns_seccomp_build(JUNO_SECCOMP_STRICT, 0, 0, f, &n1);
 	ns_seccomp_build(JUNO_SECCOMP_STRICT, 0, 1, f, &n2);
 	CHECK("api-seccomp-compat32-opt-in", n2 > n1, "native-only filter %d instructions, with compat32 %d", n1, n2);
+	{
+		struct sock_filter a[MAX_FILTER], b[MAX_FILTER];
+		int na = 0, nb = 0, same = 1;
+		for (int nest = 0; nest < 2 && same; nest++) {
+			ns_seccomp_build(JUNO_SECCOMP_DEFAULT, nest, 0, a, &na);
+			ns_seccomp_build(JUNO_SECCOMP_ALLOWLIST, nest, 0, b, &nb);
+			same = na == nb && !memcmp(a, b, na * sizeof *a);
+		}
+		CHECK("api-seccomp-default-is-allowlist", same, "default builds the allowlist");
+		/* strict: the allowlist, no unshare, no clone with any CLONE_NEW* flag */
+		struct { long nr; unsigned long a0; unsigned want; } sc[] = {
+			{ __NR_unshare, CLONE_NEWNS, SECCOMP_RET_ERRNO | EPERM },
+			{ __NR_unshare, 0, SECCOMP_RET_ERRNO | EPERM },
+			{ __NR_clone, CLONE_NEWNET, SECCOMP_RET_ERRNO | EPERM },
+			{ __NR_clone, SIGCHLD, SECCOMP_RET_ALLOW },
+			{ __NR_mount, 0, SECCOMP_RET_ERRNO | EPERM },
+			{ __NR_read, 0, SECCOMP_RET_ALLOW },
+		};
+		int sbad = 0;
+		ns_seccomp_build(JUNO_SECCOMP_STRICT, 1, 0, a, &na);
+		for (size_t i = 0; i < sizeof sc / sizeof *sc; i++) {
+			struct seccomp_data d = { .nr = sc[i].nr, .arch = AUDIT_ARCH_X86_64, .args = { sc[i].a0 } };
+			sbad += bpf_run(a, na, &d) != sc[i].want;
+		}
+		CHECK("api-seccomp-strict-allowlist", !sbad, "%d of %zu strict allowlist cases wrong", sbad, sizeof sc / sizeof *sc);
+	}
 #else
 	SKIP("api-seccomp-filter-interpreted", "x86_64 only");
 #endif

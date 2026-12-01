@@ -17,9 +17,9 @@ Fds: only 0-2 and explicitly passed fds survive into the payload (tested for run
 
 ## Hardening order and seccomp details
 The payload's restrictions are applied in this order: rlimits, the AppArmor profile switch when `apparmor`/`apparmor-opt` is set (only that: it needs no capability, no Landlock exception and no seccomp allowance), descriptor hygiene (`close_range` on everything except stdio and passed fds; `O_CLOEXEC` is not relied on), `no_new_privs`, Landlock, capabilities, then seccomp last, so the filter covers the payload and nothing before it needs an exemption.
-- The filter checks the architecture first and kills on a mismatch; x32 system calls are killed. Denied calls return `EPERM`; only a wrong architecture kills.
+- The filter checks the architecture first and kills on a mismatch; x32 system calls are killed. The filter is an allowlist (spec.md "Seccomp allowlist"): a syscall not on it returns `ENOSYS`, a refused argument (namespace flags, `personality`) returns `EPERM`; only a wrong architecture kills.
 - `clone3` passes its flags in memory, which a filter cannot inspect, so every `clone3` returns `ENOSYS` and the C library falls back to `clone`. A program calling `clone3` directly with no fallback fails.
-- `--compat32` adds a second branch for 32-bit programs with its own deny list.
+- `--compat32` adds a second branch for 32-bit programs with its own allowlist and the same argument checks.
 - Landlock rules only ever tighten, so they stay in force in nested cells.
 - Without a delegated cgroup, `RLIMIT_NPROC` and `RLIMIT_AS` are the only limits; `juno probe` reports which is in effect. A CPU weight without cgroups fails the start.
 

@@ -186,7 +186,7 @@ out=$(J $H -- /helper userns); out2=$(J $H --seccomp off -- /helper userns)
 [ "$out" = "unshare-user Operation not permitted" ] && [ "$out2" = "unshare-user ok" ]
 r=$?; chk seccomp-nested-userns "default: '$out'; off: '$out2'"
 out=$(J $H -- /helper keyctl); out2=$(J $H --seccomp off -- /helper keyctl)
-[ "$out" = "keyctl Operation not permitted" ] && [ "$out2" = "keyctl ok" ]
+[ "$out" = "keyctl Function not implemented" ] && [ "$out2" = "keyctl ok" ]
 r=$?; chk seccomp-keyctl "default: '$out'; off: '$out2'"
 out=$(J $H --keep-cap sys_admin -- /helper mount); out2=$(J $H --keep-cap sys_admin --seccomp strict -- /helper mount)
 [ "$out" = "mount ok" ] && [ "$out2" = "mount Operation not permitted" ]
@@ -209,8 +209,8 @@ out=$(J $H --seccomp allowlist -- /helper raw 999); out2=$(J $H --seccomp allowl
 [ "$out" = "raw 999 Function not implemented" ] && [ "$out2" = "raw 450 Function not implemented" ]
 r=$?; chk seccomp-allowlist-enosys "unlisted numbers: '$out', '$out2'"
 out=$(J $H --seccomp allowlist -- /helper raw 321); out2=$(J $H -- /helper raw 321)
-[ "$out" = "raw 321 Function not implemented" ] && [ "$out2" = "raw 321 Operation not permitted" ]
-r=$?; chk seccomp-allowlist-vs-default "bpf: allowlist '$out', default '$out2'"
+[ "$out" = "raw 321 Function not implemented" ] && [ "$out2" = "$out" ]
+r=$?; chk seccomp-default-is-allowlist "bpf: allowlist '$out', default '$out2'"
 out=$(J $H --seccomp allowlist -- /helper userns)
 [ "$out" = "unshare-user Operation not permitted" ]; r=$?
 chk seccomp-allowlist-userns "denied clone namespace flag as under default: $out"
@@ -552,8 +552,8 @@ if [ -x "$ROOT/build/juno_helper32" ] && J --compat32 --bind-ro "$ROOT/build/jun
 	H32="--bind-ro $ROOT/build/juno_helper32:/h32"
 	out=$(J $H32 --compat32 -- /h32 b); out2=$(J $H32 --compat32 --seccomp off -- /h32 b)
 	J $H32 -- /h32 b >/dev/null 2>&1; rc=$?
-	[ "$out" = "bpf EPERM" ] && [ "$out2" = "bpf EINVAL" ] && [ $rc -eq 159 ]
-	r=$?; chk compat32-i386-denylist "i386 bpf: filtered '$out', unfiltered '$out2'; native-only filter kills an i386 program (rc=$rc, SIGSYS)"
+	[ "$out" = "bpf ENOSYS" ] && [ "$out2" = "bpf EINVAL" ] && [ $rc -eq 159 ]
+	r=$?; chk compat32-i386-filtered "i386 bpf: filtered '$out', unfiltered '$out2'; native-only filter kills an i386 program (rc=$rc, SIGSYS)"
 	out=$(J $H32 --compat32 -- /h32 u); out2=$(J $H32 --compat32 --seccomp off -- /h32 u)
 	[ "$out" = "unshare EPERM" ] && [ "$out2" = "unshare ok" ]; r=$?; chk compat32-i386-nested-userns "i386 unshare(NEWUSER): '$out'; seccomp off: '$out2'"
 	out=$(J $H32 --compat32 --seccomp allowlist -- /h32 p); out2=$(J $H32 --compat32 --seccomp allowlist -- /h32 b)
@@ -563,7 +563,7 @@ if [ -x "$ROOT/build/juno_helper32" ] && J --compat32 --bind-ro "$ROOT/build/jun
 	out=$(J $H32 --compat32 --keep-cap sys_admin -- /h32 m); out2=$(J $H32 --compat32 --keep-cap sys_admin --seccomp strict -- /h32 m)
 	[ "$out" != "mount EPERM" ] && [ "$out2" = "mount EPERM" ]; r=$?; chk compat32-i386-strict-mount "i386 mount: default '$out', strict '$out2'"
 	printf 'root = host-ro\ncompat32 = yes\nargv = /h32 b\nbind-ro = %s/build/juno_helper32:/h32\n' "$ROOT" > "$T/c32.spec"
-	out=$("$JUNO" run --spec "$T/c32.spec"); [ "$out" = "bpf EPERM" ]; r=$?; chk compat32-spec-key "compat32 = yes in a spec file: $out"
+	out=$("$JUNO" run --spec "$T/c32.spec"); [ "$out" = "bpf ENOSYS" ]; r=$?; chk compat32-spec-key "compat32 = yes in a spec file: $out"
 else
 	skp compat32-i386-denylist "no 32-bit test program: gcc -m32 -nostdlib failed or the kernel has no IA32 emulation (the filter is still checked by api-seccomp-filter-interpreted)"
 fi
