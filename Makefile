@@ -8,6 +8,13 @@ SRCS    := src/spec.c src/error.c src/backend.c src/qemu.c src/probe.c src/specf
            src/ns/net.c src/ns/fwd.c src/ns/exec.c src/ns/safe.c src/ns/pasta.c src/ns/egress.c src/ns/proxy.c src/ns/route.c src/secret.c src/preset.c src/up.c src/policy.c src/snapshot.c src/delegate.c src/bclient.c
 OBJS    := $(SRCS:%.c=build/%.o)
 
+# DIVERSITY=1: a seeded function and data layout per build (xdlinker); the
+# seed exists only for the length of `make diverse`
+XDLINKER_BIN ?= ../xdlinker/build
+ifeq ($(DIVERSITY),1)
+CC := $(XDLINKER_BIN)/xdlinker-cc
+endif
+
 all: build/libjuno.a build/libjuno.so.0.1.0 build/juno build/juno-init build/api_test build/so_test build/json_fuzz build/juno_helper build/juno_helper32
 
 build/%.o: %.c src/internal.h src/json.h src/ns/ns.h include/juno.h src/ns/sc_names.inc
@@ -105,6 +112,11 @@ win-core:
 	done; exit $$rc
 
 .PHONY: win-stubs win-core
+
+diverse:
+	$(XDLINKER_BIN)/xdlinker build -- $(MAKE) DIVERSITY=1 all
+
+.PHONY: diverse
 
 test-cgroup: all
 	@bash tests/cgroup.sh
