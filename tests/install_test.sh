@@ -17,7 +17,7 @@ if command -v pkg-config >/dev/null; then
 int main(void) { char r[1024]; int rc = juno_probe("ns", r, sizeof r); printf("%s %d\n", JUNO_VERSION, rc); return rc != 0; }
 EOF
 	gcc -o "$T/hello" "$T/hello.c" $flags 2>"$T/cc.err"; crc=$?
-	out=$("$T/hello"); hrc=$?
+	out=$(LD_LIBRARY_PATH=$D/usr/local/lib "$T/hello"); hrc=$?	# the staged libjuno.so is not on the loader path
 	[ $frc -eq 0 ] && [ $crc -eq 0 ] && [ "$out" = "0.1.0 0" ] && [ "$ver" = 0.1.0 ] && [ "$("$D/usr/local/bin/juno" version)" = "juno 0.1.0" ]
 	r=$?; chk install-pkg-config "pkg-config says '$flags' (version $ver); a program built from it ran: '$out'; $("$D/usr/local/bin/juno" version)"
 else
