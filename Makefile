@@ -70,6 +70,25 @@ test-go: all
 test-qemu: all
 	@bash tests/qemu_dryrun.sh
 
+# src/win/ stubs: syntax-checked only, with MinGW headers when a cross compiler
+# exists, else with src/win/win_shim.h; nothing is linked or run on Linux
+WINCC     ?= $(shell command -v x86_64-w64-mingw32-gcc 2>/dev/null)
+WINSTUBS  := $(wildcard src/win/*.c)
+WINFLAGS  := -std=c11 -Wall -Wextra -Werror -Iinclude -fsyntax-only -D_GNU_SOURCE
+
+win-stubs:
+	@rc=0; for f in $(WINSTUBS); do \
+		if [ -n "$(WINCC)" ]; then \
+			$(WINCC) $(WINFLAGS) "$$f" && echo "PASS win-stub $$f (MinGW headers)" || rc=1; \
+		else \
+			$(CC) $(WINFLAGS) -D_WIN32 "$$f" && echo "PASS win-stub $$f (win_shim.h types)" || rc=1; \
+		fi; \
+	done; \
+	$(CC) $(WINFLAGS) src/platform.h && echo "PASS win-stub src/platform.h (Linux form)" || rc=1; \
+	exit $$rc
+
+.PHONY: win-stubs
+
 test-cgroup: all
 	@bash tests/cgroup.sh
 

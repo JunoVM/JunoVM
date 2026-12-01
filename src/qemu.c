@@ -178,7 +178,10 @@ static const char *host_arch(void)
 
 struct share { const char *path; bool ro; char tag[16]; };
 
-static int qemu_dry_run(const juno_spec *s, FILE *out)
+/* The command lines of one boot. ACCELS are the -accel options in try order: the
+ * Linux backend passes kvm then tcg (qemu_dry_run below), the Windows backend
+ * whpx then tcg (src/win/qemu_win.c). Everything else is host neutral. */
+int juno_qemu_dry_run(const juno_spec *s, FILE *out, const char *const *accels)
 {
 	const char *arch = opt(s, QO_ARCH, host_arch());
 	const char *machine = opt(s, QO_MACHINE, !strcmp(arch, "aarch64") ? "virt" : "microvm");
@@ -249,10 +252,10 @@ static int qemu_dry_run(const juno_spec *s, FILE *out)
 	out_arg(out, "qemu-system-%s", arch);
 	out_arg(out, "-M");
 	out_arg(out, "%s", machine);
-	out_arg(out, "-accel");
-	out_arg(out, "kvm");
-	out_arg(out, "-accel");
-	out_arg(out, "tcg");
+	for (const char *const *a = accels; *a; a++) {
+		out_arg(out, "-accel");
+		out_arg(out, "%s", *a);
+	}
 	out_arg(out, "-cpu");
 	out_arg(out, "max");
 	out_arg(out, "-nodefaults");
@@ -358,6 +361,13 @@ static int qemu_dry_run(const juno_spec *s, FILE *out)
 		out_arg(out, "argv=%s", *a);
 	free(sh);
 	return 0;
+}
+
+static int qemu_dry_run(const juno_spec *s, FILE *out)
+{
+	static const char *const accels[] = { "kvm", "tcg", NULL };
+
+	return juno_qemu_dry_run(s, out, accels);
 }
 
 static int qemu_probe(char *report, size_t len)

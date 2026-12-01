@@ -8,7 +8,6 @@ struct json;
 #include <stdbool.h>
 #include <stdio.h>
 #include <sys/types.h>
-#include <linux/filter.h>
 
 #define JUNO_MNT_OPT 0x2u	/* mask: optional */
 #define JUNO_MNT_INTERNAL 0x8u	/* added by the supervisor after the policy check; never saved */
@@ -107,6 +106,9 @@ struct juno_backend {
 
 extern const struct juno_backend juno_ns_backend, juno_qemu_backend;
 int juno_qemu_set_opt(juno_spec *spec, int which, const char *value);
+/* the generated command lines; accels are the -accel options in try order
+ * (Linux "kvm","tcg"; Windows "whpx","tcg", src/win/qemu_win.c) */
+int juno_qemu_dry_run(const juno_spec *s, FILE *out, const char *const *accels);
 const struct juno_backend *juno_backend_find(const char *name);
 int juno_backend_need(const struct juno_backend *be, const char *name);
 

@@ -7,6 +7,7 @@
 #include <stdarg.h>
 #include <sys/types.h>
 #include <sys/socket.h>
+#include <linux/filter.h>	/* sock_filter of the seccomp program; ns-only, so internal.h stays portable */
 
 /* Everything the child needs between clone3 and exec is computed here, in the
  * parent, so the child never allocates or touches stdio. */
