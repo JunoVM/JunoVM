@@ -133,7 +133,11 @@ win-core:
 diverse:
 	$(XDLINKER_BIN)/xdlinker build -- $(MAKE) DIVERSITY=1 all
 
-.PHONY: diverse
+# two fresh-seed diverse builds: different bytes, the same exported ABI
+test-diverse:
+	@bash tests/diverse.sh
+
+.PHONY: diverse test-diverse
 
 test-cgroup: all
 	@bash tests/cgroup.sh
@@ -269,4 +273,4 @@ fuzz-run: fuzz
 
 FORCE:
 
-.PHONY: FORCE all test test-qemu test-go test-adversarial test-cgroup test-asan check-tmp install uninstall clean fuzz fuzz-run initrd
+.PHONY: FORCE all test test-qemu test-go test-adversarial test-cgroup test-diverse test-asan check-tmp install uninstall clean fuzz fuzz-run initrd
