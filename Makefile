@@ -18,7 +18,7 @@ ifeq ($(DIVERSITY),1)
 CC := $(XDLINKER_BIN)/xdlinker-cc
 endif
 
-all: build/libjuno.a build/libjuno.so.0.1.0 build/juno build/juno-init build/api_test build/so_test build/json_fuzz build/juno_helper build/juno_helper32
+all: build/libjuno.a build/libjuno.so.0.1.0 build/juno build/juno-init build/juno-qinit build/api_test build/so_test build/json_fuzz build/juno_helper build/juno_helper32
 
 build/%.o: %.c src/internal.h src/json.h src/ns/ns.h include/juno.h src/ns/sc_names.inc
 	@mkdir -p $(dir $@)
@@ -37,6 +37,19 @@ build/libjuno.so.0.1.0: $(OBJS) src/libjuno.map
 build/juno-init: tools/init.c
 	@mkdir -p build
 	$(CC) $(CFLAGS) -static $< -o $@
+
+build/juno-qinit: tools/qinit.c
+	@mkdir -p build
+	$(CC) $(CFLAGS) -static $< -o $@
+
+# the guest initrd: /init is qinit, the rest is the skeleton the guest mounts on
+initrd: build/juno-initrd.img
+
+build/juno-initrd.img: build/juno-qinit
+	rm -rf build/initrd.d
+	mkdir -p build/initrd.d/dev build/initrd.d/proc build/initrd.d/sys build/initrd.d/cfg build/initrd.d/newroot
+	install -m 755 build/juno-qinit build/initrd.d/init
+	(cd build/initrd.d && find . | cpio -o -H newc --quiet) | gzip -n > $@
 
 build/juno: tools/juno.c build/libjuno.a
 	$(CC) $(CFLAGS) $< build/libjuno.a $(LDFLAGS) -o $@
@@ -64,7 +77,7 @@ test: all
 	@export JUNO_TEST_TMP=$$(mktemp -d /tmp/juno-make.XXXXXX); rc=0; \
 	bash tests/run.sh || rc=1; bash tests/shconf.sh || rc=1; ./build/json_fuzz || rc=1; ./build/api_test || rc=1; bash tests/cgroup.sh || rc=1; \
 	bash tests/trial_agent.sh || rc=1; bash tests/trial_mail.sh || rc=1; bash tests/install_test.sh || rc=1; \
-	bash tests/adversarial.sh || rc=1; bash tests/events.sh || rc=1; bash tests/policy.sh || rc=1; bash tests/mask.sh || rc=1; bash tests/secrets.sh || rc=1; bash tests/snapshot.sh || rc=1; bash tests/cow.sh || rc=1; bash tests/sh.sh || rc=1; bash tests/delegate.sh || rc=1; bash tests/disk.sh || rc=1; bash tests/qemu_dryrun.sh || rc=1; bash tests/backends.sh || rc=1; bash tests/apparmor.sh || rc=1; $(MAKE) -s test-go || rc=1; \
+	bash tests/adversarial.sh || rc=1; bash tests/events.sh || rc=1; bash tests/policy.sh || rc=1; bash tests/mask.sh || rc=1; bash tests/secrets.sh || rc=1; bash tests/snapshot.sh || rc=1; bash tests/cow.sh || rc=1; bash tests/sh.sh || rc=1; bash tests/delegate.sh || rc=1; bash tests/disk.sh || rc=1; bash tests/qemu_dryrun.sh || rc=1; bash tests/qinit_test.sh || rc=1; bash tests/backends.sh || rc=1; bash tests/apparmor.sh || rc=1; $(MAKE) -s test-go || rc=1; \
 	$(MAKE) -s check-tmp || rc=1; exit $$rc
 
 # Go client tests (stdlib only); JUNO_BIN picks the juno binary under test. SKIP without a go toolchain.
@@ -187,11 +200,12 @@ build/juno.pc: Makefile include/juno.h
 	@mkdir -p build
 	@printf 'prefix=$(PREFIX)\nlibdir=$${prefix}/lib\nincludedir=$${prefix}/include\n\nName: juno\nDescription: rootless container engine library\nVersion: 0.1.0\nLibs: -L$${libdir} -ljuno\nCflags: -I$${includedir}\n' > $@
 
-install: all build/juno.pc
+install: all initrd build/juno.pc
 	install -d $(DESTDIR)$(PREFIX)/bin $(DESTDIR)$(PREFIX)/lib/pkgconfig $(DESTDIR)$(PREFIX)/include
 	install -m 755 build/juno $(DESTDIR)$(PREFIX)/bin/juno
 	install -d $(DESTDIR)$(PREFIX)/libexec/juno
 	install -m 755 build/juno-init $(DESTDIR)$(PREFIX)/libexec/juno/juno-init
+	install -m 644 build/juno-initrd.img $(DESTDIR)$(PREFIX)/libexec/juno/juno-initrd.img
 	install -m 644 build/libjuno.a $(DESTDIR)$(PREFIX)/lib/libjuno.a
 	install -m 755 build/libjuno.so.0.1.0 $(DESTDIR)$(PREFIX)/lib/libjuno.so.0.1.0
 	ln -sf libjuno.so.0.1.0 $(DESTDIR)$(PREFIX)/lib/libjuno.so.0
@@ -200,12 +214,14 @@ install: all build/juno.pc
 	install -m 644 build/juno.pc $(DESTDIR)$(PREFIX)/lib/pkgconfig/juno.pc
 
 uninstall:
-	rm -f $(DESTDIR)$(PREFIX)/bin/juno $(DESTDIR)$(PREFIX)/libexec/juno/juno-init $(DESTDIR)$(PREFIX)/lib/libjuno.a \
-		$(DESTDIR)$(PREFIX)/lib/libjuno.so.0.1.0 $(DESTDIR)$(PREFIX)/lib/libjuno.so.0 $(DESTDIR)$(PREFIX)/lib/libjuno.so \
+	rm -f $(DESTDIR)$(PREFIX)/bin/juno $(DESTDIR)$(PREFIX)/libexec/juno/juno-init $(DESTDIR)$(PREFIX)/libexec/juno/juno-initrd.img \
+		$(DESTDIR)$(PREFIX)/lib/libjuno.a $(DESTDIR)$(PREFIX)/lib/libjuno.so.0.1.0 $(DESTDIR)$(PREFIX)/lib/libjuno.so.0 $(DESTDIR)$(PREFIX)/lib/libjuno.so \
 		$(DESTDIR)$(PREFIX)/include/juno.h $(DESTDIR)$(PREFIX)/lib/pkgconfig/juno.pc
 
 clean:
 	rm -rf build build-asan build-fuzz build-fuzz-*
+	rm -rf build/initrd.d
+	rm -f build/juno-initrd.img
 
 # --- libFuzzer harnesses (clang only; never built by the default target) ---
 # default: the three sanitizers; FUZZ_SAN=undefined where RLIMIT_AS is too small for ASan's
@@ -244,4 +260,4 @@ fuzz-run: fuzz
 			-artifact_prefix=$(FUZZ_DIR)/artifacts/ $(FUZZ_DIR)/work-$$n tests/fuzz/corpus/$$n || rc=1; \
 	done; exit $$rc
 
-.PHONY: all test test-qemu test-go test-adversarial test-cgroup test-asan check-tmp install uninstall clean fuzz fuzz-run
+.PHONY: all test test-qemu test-go test-adversarial test-cgroup test-asan check-tmp install uninstall clean fuzz fuzz-run initrd
