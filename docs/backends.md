@@ -4,7 +4,7 @@ A spec is backend neutral where it can be. `--backend ns|qemu` (spec key `backen
 
 `juno_start` and `--dry-run` validate the spec against the backend first, before any work. A key the backend cannot honour fails with `qemu backend: 'KEY' is ns-only ...` (code UNSUPPORTED); nothing is silently dropped, except the keys marked "ignored" below, which are listed as caveats (`juno probe --backend qemu`; `juno run` prints them on stderr unless `--quiet`).
 
-A preset must not make the backend refuse: when the spec carries one (`preset-applied = agent`, `service` or `host-shell`), the ns-only keys that preset itself sets — `landlock-*`, `seccomp = strict`, `init-dumpable`, `nofile` and `idmap = full` — are accepted instead of refused and are listed with the caveats above as `caveat: KEY not applied: the VM is the boundary`. None of them reaches the guest, exactly like `seccomp = default/off`: the VM is the boundary. Without a preset every refusal stands, and a key no preset sets (`--mask`, `--keep-cap`, `--mem-fallback`, `--seccomp allowlist`, ...) stays refused even with one.
+A preset must not make the backend refuse: when the spec carries one (`preset-applied = agent`, `service` or `host-shell`), the ns-only keys that preset itself sets, `landlock-*`, `seccomp = strict`, `init-dumpable`, `nofile` and `idmap = full`, are accepted instead of refused and are listed with the caveats above as `caveat: KEY not applied: the VM is the boundary`. None of them reaches the guest, exactly like `seccomp = default/off`: the VM is the boundary. Without a preset every refusal stands, and a key no preset sets (`--mask`, `--keep-cap`, `--mem-fallback`, `--seccomp allowlist`, ...) stays refused even with one.
 
 ## Backend options
 
