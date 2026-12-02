@@ -18,8 +18,9 @@
 #include <sys/utsname.h>
 #include <time.h>
 #include <unistd.h>
-#ifndef _WIN32		/* the boot path is the Linux host's: MinGW has neither header */
+#ifndef _WIN32		/* the boot path is the Linux host's: MinGW has none of these headers */
 #include <poll.h>
+#include <sys/prctl.h>
 #include <sys/wait.h>
 #endif
 
@@ -775,21 +776,32 @@ static int write_cfg(const char *run, const struct strs *cfg)
 	return rc;
 }
 
+/* Exec a helper of the supervisor. It dies with the supervisor, so a supervisor killed outright
+ * leaves no VM or share daemon behind. The supervisor is single-threaded, so the signal is
+ * tied to its life and not to one thread of it. */
+static void sup_exec(char *const argv[], pid_t sup)
+{
+	if (prctl(PR_SET_PDEATHSIG, SIGKILL) < 0 || getppid() != sup)
+		_exit(127);
+	execvp(argv[0], argv);
+	fprintf(stderr, "juno: qemu backend: %s: %s\n", argv[0], strerror(errno));
+	_exit(127);
+}
+
 /* Run a command of the dry run and wait for it: 0 when it exited 0. */
 static int run_cmd(char *const argv[])
 {
 	pid_t pid;
 	int status = 0;
 
+	pid_t sup = getpid();
+
 	fflush(NULL);
 	pid = fork();
 	if (pid < 0)
 		return -1;
-	if (!pid) {
-		execvp(argv[0], argv);
-		fprintf(stderr, "juno: qemu backend: %s: %s\n", argv[0], strerror(errno));
-		_exit(127);
-	}
+	if (!pid)
+		sup_exec(argv, sup);
 	if (waitpid(pid, &status, 0) < 0)
 		return -1;
 	return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
@@ -837,7 +849,8 @@ static void emit_line(const char *line, bool *marker, int *marker_code)
 
 /* The supervisor: prepare, the share daemons with their sockets, then qemu whose console comes
  * out on our stdout. Never returns: it ends with _exit and the code of the boot. */
-static void supervisor_child(struct boot_cmds *b, const char *rundir, uint64_t timeout_ms)
+static void supervisor_child(struct boot_cmds *b, const char *rundir, uint64_t timeout_ms,
+			     const int stdio[3])
 {
 	struct sigaction sa = { .sa_handler = sup_stop_handler, .sa_flags = SA_RESTART };
 	uint64_t deadline = timeout_ms ? juno_now_ms() + timeout_ms : 0;
@@ -846,7 +859,23 @@ static void supervisor_child(struct boot_cmds *b, const char *rundir, uint64_t t
 	int nfsd = 0;
 	int qpipe[2] = { -1, -1 };
 	int code = 125;		/* a boot that never reported its exit */
+	pid_t self = getpid();
 
+	/* the cell's stdio, as the ns backend sets it: copies first, so one fd may feed several */
+	{
+		int fds[3];
+
+		for (int i = 0; i < 3; i++)
+			fds[i] = stdio[i] >= 0 ? fcntl(stdio[i], F_DUPFD_CLOEXEC, 3) : -1;
+		for (int i = 0; i < 3; i++)
+			if (fds[i] >= 0) {
+				if (dup2(fds[i], i) < 0)
+					_exit(125);
+				close(fds[i]);
+			} else if (stdio[i] >= 0) {
+				_exit(125);
+			}
+	}
 	setvbuf(stdout, NULL, _IOLBF, 0);
 	sigaction(SIGTERM, &sa, NULL);
 	sigaction(SIGINT, &sa, NULL);
@@ -878,11 +907,8 @@ static void supervisor_child(struct boot_cmds *b, const char *rundir, uint64_t t
 		pid = fork();
 		if (pid < 0)
 			goto out;
-		if (!pid) {
-			execvp(b->shares[i].v[0], b->shares[i].v);
-			fprintf(stderr, "juno: qemu backend: %s: %s\n", b->shares[i].v[0], strerror(errno));
-			_exit(127);
-		}
+		if (!pid)
+			sup_exec(b->shares[i].v, self);
 		fsd[nfsd++] = pid;
 		rc = wait_socket(sock, deadline);
 		if (rc == -2) {			/* stopped before qemu ran */
@@ -905,9 +931,7 @@ static void supervisor_child(struct boot_cmds *b, const char *rundir, uint64_t t
 		dup2(qpipe[1], 1);
 		close(qpipe[0]);
 		close(qpipe[1]);
-		execvp(b->boot.v[0], b->boot.v);
-		fprintf(stderr, "juno: qemu backend: %s: %s\n", b->boot.v[0], strerror(errno));
-		_exit(127);
+		sup_exec(b->boot.v, self);
 	}
 	close(qpipe[1]);
 	qpipe[1] = -1;
@@ -1068,7 +1092,8 @@ static int qemu_start(const juno_spec *s, juno_cell *c)
 	}
 	if (!pid)
 		supervisor_child(&b, rundir,
-				 s->limit_set[JUNO_LIMIT_TIMEOUT_MS] ? s->limit[JUNO_LIMIT_TIMEOUT_MS] : 0);
+				 s->limit_set[JUNO_LIMIT_TIMEOUT_MS] ? s->limit[JUNO_LIMIT_TIMEOUT_MS] : 0,
+				 s->stdio);
 	pidfd = (int)syscall(SYS_pidfd_open, pid, 0);
 	if (pidfd < 0 && errno != ENOSYS) {
 		rc = -errno;
@@ -1212,8 +1237,12 @@ static int qemu_wait(juno_cell *cell, int *status, int timeout_ms)
 static void qemu_release(juno_cell *cell)
 {
 	if (!cell->done && cell->pid > 0) {	/* pid > 0 only after a supervisor was started */
-		qemu_kill(cell, SIGKILL);
-		qemu_wait(cell, NULL, -1);
+		/* SIGTERM lets the supervisor stop qemu and its daemons; SIGKILL if it does not */
+		qemu_kill(cell, SIGTERM);
+		if (qemu_wait(cell, NULL, QEMU_STOP_GRACE_MS + 1000) == -ETIMEDOUT) {
+			qemu_kill(cell, SIGKILL);
+			qemu_wait(cell, NULL, -1);
+		}
 	}
 	if (cell->pidfd >= 0)
 		close(cell->pidfd);
