@@ -1,4 +1,5 @@
-/* Copyright 2026, Dario Casalinuovo. All rights reserved. */
+/* Copyright 2026, Dario Casalinuovo.
+ * SPDX-License-Identifier: LGPL-2.1-or-later */
 /* POSIX surface the portable core needs, force-included by `make win-core`
  * when cross syntax-checking the core with MinGW.  Everything here is either
  * a value or a declaration Windows lacks; definitions live in posix_compat.c. */

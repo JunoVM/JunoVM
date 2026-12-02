@@ -1,4 +1,5 @@
-/* Copyright 2026, Dario Casalinuovo. All rights reserved. */
+/* Copyright 2026, Dario Casalinuovo.
+ * SPDX-License-Identifier: LGPL-2.1-or-later */
 /* libFuzzer: control protocol frame framing and reply message decoding. */
 #include "../src/internal.h"
 #include "../src/json.h"

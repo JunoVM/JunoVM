@@ -1,4 +1,5 @@
-/* Copyright 2026, Dario Casalinuovo. All rights reserved. */
+/* Copyright 2026, Dario Casalinuovo.
+ * SPDX-License-Identifier: LGPL-2.1-or-later */
 /* Shim: linux/filter.h for the MinGW cross syntax check (make win-core).
  * The portable core only names struct sock_filter (src/ns/ns.h:108). */
 #ifndef JUNO_WIN_LINUX_FILTER_H

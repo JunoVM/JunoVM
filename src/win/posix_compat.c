@@ -1,4 +1,5 @@
-/* Copyright 2026, Dario Casalinuovo. All rights reserved. */
+/* Copyright 2026, Dario Casalinuovo.
+ * SPDX-License-Identifier: LGPL-2.1-or-later */
 /* Windows bodies for the POSIX surface declared in posix_compat.h.  Only
  * strndup and explicit_bzero do real work; the rest reports ENOSYS so the
  * portable core links and behaves honestly if it ever runs here. */

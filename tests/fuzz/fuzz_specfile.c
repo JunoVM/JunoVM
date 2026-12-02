@@ -1,4 +1,5 @@
-/* Copyright 2026, Dario Casalinuovo. All rights reserved. */
+/* Copyright 2026, Dario Casalinuovo.
+ * SPDX-License-Identifier: LGPL-2.1-or-later */
 /* libFuzzer: spec file parser ("key = value" lines). */
 #include "../src/internal.h"
 #include <stdint.h>
