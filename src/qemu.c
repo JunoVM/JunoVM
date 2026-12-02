@@ -81,7 +81,7 @@ static int refuse(const char *key, const char *why)
 
 /* Caveats of the validation being run: keys a preset set that a VM cannot apply, listed like the
  * probe's caveats instead of refused. Cleared by every qemu_validate call. */
-static char preset_caveats[512];
+static _Thread_local char preset_caveats[512];
 
 static void add_caveat(const char *what)
 {
