@@ -1,8 +1,10 @@
 # Copyright 2026, Dario Casalinuovo.
 # SPDX-License-Identifier: LGPL-2.1-or-later
 CC      ?= cc
+# x86 only: GCC refuses it for other targets
+CF_PROT := $(shell $(CC) -fcf-protection -Werror -c -x c /dev/null -o /dev/null >/dev/null 2>&1 && echo -fcf-protection)
 CFLAGS  := -std=c11 -D_GNU_SOURCE -D_FILE_OFFSET_BITS=64 -D_TIME_BITS=64 -O2 -g -Wall -Wextra -Werror -fPIC -Iinclude \
-           -D_FORTIFY_SOURCE=2 -fstack-protector-strong -fstack-clash-protection -fcf-protection
+           -D_FORTIFY_SOURCE=2 -fstack-protector-strong -fstack-clash-protection $(CF_PROT)
 # hardening for every executable and for libjuno.so (not the -static test helpers)
 LDFLAGS := -Wl,-z,relro,-z,now,-z,noexecstack
 SRCS    := src/spec.c src/error.c src/backend.c src/qemu.c src/probe.c src/specfile.c src/json.c src/ctl.c src/supervisor.c \
@@ -243,7 +245,7 @@ FUZZ_DIR  := build-fuzz$(if $(findstring address,$(FUZZ_SAN)),,-$(subst $(comma)
 FUZZ_CC   ?= clang
 FUZZ_CFLAGS := -std=c11 -D_GNU_SOURCE -O1 -g -Wall -Wextra -Werror -Iinclude \
                -fsanitize=fuzzer,$(FUZZ_SAN) -fno-sanitize-recover=undefined -fno-omit-frame-pointer \
-               -D_FORTIFY_SOURCE=2 -fstack-protector-strong -fstack-clash-protection -fcf-protection
+               -D_FORTIFY_SOURCE=2 -fstack-protector-strong -fstack-clash-protection $(CF_PROT)
 FUZZ_OBJS := $(SRCS:%.c=$(FUZZ_DIR)/%.o)
 FUZZ_NAMES := ctl specfile policy idmap
 FUZZ_BIN  := $(FUZZ_NAMES:%=$(FUZZ_DIR)/fuzz_%)
