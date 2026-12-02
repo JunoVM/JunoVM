@@ -65,11 +65,45 @@ static int refuse(const char *key, const char *why)
 	return -ENOTSUP;
 }
 
+/* Caveats of the validation being run: keys a preset set that a VM cannot apply, listed like the
+ * probe's caveats instead of refused. Cleared by every qemu_validate call. */
+static char preset_caveats[512];
+
+static void add_caveat(const char *what)
+{
+	size_t used = strlen(preset_caveats);
+
+	snprintf(preset_caveats + used, sizeof preset_caveats - used,
+		 "caveat: %s not applied: the VM is the boundary\n", what);
+}
+
+/* A preset's own defaults must not make the qemu backend refuse: with a preset used the key is
+ * accepted and listed as a caveat instead, without a preset every refusal stands. */
+static bool preset_ok(const juno_spec *s, const char *what)
+{
+	if (!s->preset_used)
+		return false;
+	add_caveat(what);
+	return true;
+}
+
+/* The caveats the last qemu_validate accepted (empty when it accepted none), NUL terminated;
+ * the CLI lists them next to the probe's caveats. */
+int juno_qemu_caveats(char *report, size_t len)
+{
+	if (!len)
+		return 0;
+	snprintf(report, len, "%s", preset_caveats);
+	return (int)strlen(report);
+}
+
 /* ns-only keys are rejected; keys that are harmless inside a VM (seccomp default/off) are
- * accepted and listed as caveats instead. */
+ * accepted and listed as caveats instead. A preset sets some of the rejected keys itself, so a
+ * preset used turns those refusals into caveats too ("not applied: the VM is the boundary"). */
 static int qemu_validate(const juno_spec *s)
 {
-	if (s->nll)
+	preset_caveats[0] = 0;
+	if (s->nll && !preset_ok(s, "landlock rules"))
 		return refuse("landlock", "is ns-only (rules cannot restrict a guest)");
 	/* apparmor-opt is optional everywhere and simply does not apply to a guest; a profile the
 	 * spec requires cannot be enforced there, so the start is refused instead of ignored */
@@ -77,7 +111,7 @@ static int qemu_validate(const juno_spec *s)
 		return refuse("apparmor", "is ns-only (a profile cannot confine a guest)");
 	if (s->keepcaps)
 		return refuse("keep-cap", "is ns-only");
-	if (s->seccomp == JUNO_SECCOMP_STRICT)
+	if (s->seccomp == JUNO_SECCOMP_STRICT && !preset_ok(s, "seccomp = strict"))
 		return refuse("seccomp = strict", "is ns-only (the VM is the boundary; use default or off)");
 	if (s->seccomp == JUNO_SECCOMP_ALLOWLIST)
 		return refuse("seccomp = allowlist", "is ns-only (the VM is the boundary; use default or off)");
@@ -85,7 +119,7 @@ static int qemu_validate(const juno_spec *s)
 		return refuse("seccomp = learn", "is ns-only (the VM is the boundary; use default or off)");
 	if (s->seccomp == JUNO_SECCOMP_FILE)
 		return refuse("seccomp = file", "is ns-only (the VM is the boundary; use default or off)");
-	if (s->idmap_full)
+	if (s->idmap_full && !preset_ok(s, "idmap = full"))
 		return refuse("idmap = full", "is ns-only");
 	if (s->user_set)
 		return refuse("user", "is ns-only (the guest init runs as root)");
@@ -105,11 +139,11 @@ static int qemu_validate(const juno_spec *s)
 		return refuse("parent", "is ns-only");
 	if (s->limit_set[JUNO_LIMIT_DISK])
 		return refuse("disk-max", "is ns-only for now (no guest disk meter)");
-	if (s->init_dump_set)
+	if (s->init_dump_set && !preset_ok(s, "init-dumpable"))
 		return refuse("init-dumpable", "is ns-only");
 	if (s->mem_fallback)
 		return refuse("mem-fallback", "is ns-only (no RLIMIT_AS fallback in a VM)");
-	if (s->limit_set[JUNO_LIMIT_NOFILE])
+	if (s->limit_set[JUNO_LIMIT_NOFILE] && !preset_ok(s, "nofile"))
 		return refuse("nofile", "is ns-only");
 	if (s->limit_set[JUNO_LIMIT_CPU_WEIGHT])
 		return refuse("cpu-weight", "is ns-only (cgroup weight; use qemu.cpus)");

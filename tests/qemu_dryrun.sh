@@ -29,6 +29,8 @@ reject() {
 }
 reject keep-cap "'keep-cap' is ns-only" --keep-cap net_raw
 reject landlock "landlock" --landlock-ro /tmp
+# a bare landlock rule is still refused: the caveat below only exists with a preset
+reject landlock-root "'landlock' is ns-only (rules cannot restrict a guest)" --landlock-ro /
 reject seccomp-strict "seccomp = strict" --seccomp strict
 reject seccomp-allowlist "seccomp = allowlist" --seccomp allowlist
 reject idmap "idmap = full" --idmap full
@@ -66,6 +68,30 @@ case $err in *"not implemented"*) ok qemu-start-refused "$err";; *) bad qemu-sta
 "$JUNO" probe --backend qemu | grep -q '^caveat: ' ; r=$?; chk probe-caveats "probe --backend qemu lists caveats"
 "$JUNO" run --spec "$G/minimal.cell" --dry-run 2>&1 >/dev/null | grep -q '^caveat: '; r=$?; chk caveats-on-stderr "dry-run prints caveats unless --quiet"
 "$JUNO" run --spec "$G/minimal.cell" --dry-run --quiet 2>&1 >/dev/null | grep -q caveat; [ $? -ne 0 ]; r=$?; chk quiet-silences "--quiet prints no caveats"
+
+# a preset's ns-only keys are caveats, not refusals: every preset prints an argv
+preset_dry() {
+	local preset=$1 out r
+	out=$("$JUNO" run --backend qemu --qemu.kernel /boot/vmlinuz --qemu.initrd /boot/juno-initrd.img \
+		--preset "$preset" --workspace "$T/ws-$preset" --dry-run --quiet -- /bin/true 2>&1); r=$?
+	if [ $r -eq 0 ] && printf '%s\n' "$out" | grep -q '^qemu-system-'; then
+		ok "preset-$preset-dry-run" "argv printed for --preset $preset"
+	else
+		bad "preset-$preset-dry-run" "rc=$r: $(printf '%s' "$out" | head -c 200 | tr '\n' ' ')"
+	fi
+}
+preset_dry agent
+preset_dry service
+preset_dry host-shell
+
+# the accepted keys are listed as caveats next to the probe's caveats, unless --quiet
+err=$("$JUNO" run --backend qemu --qemu.kernel /boot/vmlinuz --qemu.initrd /boot/juno-initrd.img \
+	--preset agent --workspace "$T/ws" --dry-run -- /bin/true 2>&1 >/dev/null)
+case $err in
+*"caveat: landlock rules not applied: the VM is the boundary"*)
+	ok preset-caveats "caveats on stderr: $(printf '%s\n' "$err" | grep 'not applied' | tr '\n' ';')";;
+*) bad preset-caveats "$err";;
+esac
 
 # saved spec round trip keeps backend and qemu keys
 "$JUNO" run --spec "$G/image-root.cell" --dry-run --quiet >/dev/null && grep -q 'qemu.image' "$G/image-root.cell"; r=$?; chk spec-keys "spec file keys load"

@@ -4,6 +4,8 @@ A spec is backend neutral where it can be. `--backend ns|qemu` (spec key `backen
 
 `juno_start` and `--dry-run` validate the spec against the backend first, before any work. A key the backend cannot honour fails with `qemu backend: 'KEY' is ns-only ...` (code UNSUPPORTED); nothing is silently dropped, except the keys marked "ignored" below, which are listed as caveats (`juno probe --backend qemu`; `juno run` prints them on stderr unless `--quiet`).
 
+A preset must not make the backend refuse: when the spec carries one (`preset-applied = agent`, `service` or `host-shell`), the ns-only keys that preset itself sets — `landlock-*`, `seccomp = strict`, `init-dumpable`, `nofile` and `idmap = full` — are accepted instead of refused and are listed with the caveats above as `caveat: KEY not applied: the VM is the boundary`. None of them reaches the guest, exactly like `seccomp = default/off`: the VM is the boundary. Without a preset every refusal stands, and a key no preset sets (`--mask`, `--keep-cap`, `--mem-fallback`, `--seccomp allowlist`, ...) stays refused even with one.
+
 ## Backend options
 
 Namespaced keys, accepted as spec keys and `--key` options: `qemu.arch` (`x86_64`, `aarch64`; default the host), `qemu.machine` (default `microvm`, `virt` on aarch64; `q35` as a fallback), `qemu.kernel` and `qemu.initrd` (absolute paths, both required, no comma), `qemu.image` (a qcow2 root image, run through a throwaway overlay), `qemu.share` (`virtiofs` default, or `9p`), `qemu.cpus` (1-256, default 1). The `ns` backend rejects every `qemu.*` key.
@@ -23,14 +25,17 @@ Namespaced keys, accepted as spec keys and `--key` options: `qemu.arch` (`x86_64
 | `net = none` | neutral | yes | no NIC |
 | `net = nat`, `publish` | neutral | pasta | user-mode network, `hostfwd`; publish needs nat |
 | `seccomp = default / off` | ns-only | filter | ignored (caveat: the VM is the boundary) |
-| `seccomp = strict / allowlist` | ns-only | yes | rejected |
-| `landlock-*`, `keep-cap`, `idmap = full`, `user`, `compat32`, `nesting`, `init = none` | ns-only | yes | rejected |
+| `seccomp = strict / allowlist` | ns-only | yes | rejected (the agent preset's `strict`: caveat) |
+| `landlock-*`, `idmap = full` | ns-only | yes | rejected (with a preset: caveats) |
+| `keep-cap`, `user`, `compat32`, `nesting`, `init = none` | ns-only | yes | rejected |
+| `init-dumpable` | ns-only | yes | rejected (with a preset: caveat) |
 | `pass_fd` (library) | ns-only | yes | rejected: fds cannot cross a VM |
 | `mask`, `root = overlay`, `layer`, `snapshot-include` | ns-only | yes | rejected |
 | `net = host / shared:NAME / nat:lan / nat:host` | ns-only | yes | rejected |
 | `egress-deny`, `egress-allow` | ns-only | pasta rules | rejected |
 | `egress-proxy-allow`, `egress-route*`, `secret-source` | ns now | yes | rejected until the host proxy is wired to the guest gateway |
-| `nofile`, `cpu-weight`, `mem-fallback`, `tmp-size`, `run-size`, `shm-size`, `tmpfs-size` | ns-only | yes | rejected (`qemu.cpus` replaces the cpu share) |
+| `nofile` | ns-only | yes | rejected (with a preset: caveat) |
+| `cpu-weight`, `mem-fallback`, `tmp-size`, `run-size`, `shm-size`, `tmpfs-size` | ns-only | yes | rejected (`qemu.cpus` replaces the cpu share) |
 | `delegate`, `delegate-max-*` | ns-only | yes | rejected |
 
 ## Dry-run output

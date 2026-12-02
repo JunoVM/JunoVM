@@ -174,6 +174,10 @@ int        juno_net_remove(const char *name);
 /* Validates the spec against its backend and prints the command lines a boot would run (qemu only). */
 int        juno_dry_run(const juno_spec *, FILE *out);
 int        juno_probe(const char *backend, char *report, size_t len);
+/* The caveats the last validation of the qemu backend (juno_start or juno_dry_run) accepted
+ * instead of refusing: keys a preset set that a VM does not apply, one "caveat: ... not applied:
+ * the VM is the boundary" line each. Empty when it accepted none; returns the bytes written. */
+int        juno_qemu_caveats(char *report, size_t len);
 const char *juno_error(void);
 int        juno_cap_from_name(const char *name_or_number);
 

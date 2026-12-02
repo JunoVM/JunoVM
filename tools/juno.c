@@ -430,6 +430,9 @@ static int run_command(int argc, char **argv, juno_spec **owned)
 
 			if (!juno_probe(juno_spec_backend(spec), report, sizeof report))
 				fputs(report, stderr);
+			/* keys a preset set that the backend does not apply, next to the static caveats */
+			if (juno_qemu_caveats(report, sizeof report) > 0)
+				fputs(report, stderr);
 		}
 		return rc ? fail("dry-run", rc) : 0;
 	}

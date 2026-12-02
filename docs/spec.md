@@ -54,7 +54,7 @@ Unknown keys are an error with the line number (`FILE:LINE: unknown key 'x'`).
 
 ## Backends
 
-Which keys each backend accepts. `refused` stops a start with an error naming the key; `caveat` is accepted with a limit given in the note; `n/a` means the key is resolved before the backend runs. `workspace` and `broker` only parameterize the `agent` preset.
+Which keys each backend accepts. `refused` stops a start with an error naming the key; `caveat` is accepted with a limit given in the note; `n/a` means the key is resolved before the backend runs. On `qemu` a spec that carries a preset (`preset-applied`) turns the ns-only keys that preset sets into caveats instead of refusals: `caveat: KEY not applied: the VM is the boundary` (backends.md). `workspace` and `broker` only parameterize the `agent` preset.
 
 | key | ns | qemu | note |
 |---|---|---|---|
@@ -92,23 +92,23 @@ Which keys each backend accepts. `refused` stops a start with an error naming th
 | `cwd` | yes | yes | set by the guest init |
 | `mem` | yes | yes | becomes `-m` (minimum 64M) |
 | `pids` | yes | yes | enforced by the guest init |
-| `nofile` | yes | refused | ns-only |
+| `nofile` | yes | refused | ns-only (a preset that sets it: caveat) |
 | `cpu-weight` | yes | refused | ns-only (use `qemu.cpus`) |
 | `timeout` | yes | yes | enforced by the host |
-| `seccomp` | yes | caveat | `default` and `off` are accepted and ignored (the VM is the boundary); `strict`, `allowlist`, `learn` and `file:PATH` are refused |
+| `seccomp` | yes | caveat | `default` and `off` are accepted and ignored (the VM is the boundary); `strict`, `allowlist`, `learn` and `file:PATH` are refused (`strict` from a preset: caveat) |
 | `apparmor` | yes | refused | a profile cannot confine a guest |
 | `apparmor-opt` | yes | caveat | accepted and ignored |
 | `keep-cap` | yes | refused | ns-only |
-| `landlock-ro` | yes | refused | rules cannot restrict a guest |
-| `landlock-rw` | yes | refused | rules cannot restrict a guest |
-| `landlock-ro-opt` | yes | refused | rules cannot restrict a guest |
-| `landlock-rw-opt` | yes | refused | rules cannot restrict a guest |
+| `landlock-ro` | yes | refused | rules cannot restrict a guest; with a preset a caveat |
+| `landlock-rw` | yes | refused | rules cannot restrict a guest; with a preset a caveat |
+| `landlock-ro-opt` | yes | refused | rules cannot restrict a guest; with a preset a caveat |
+| `landlock-rw-opt` | yes | refused | rules cannot restrict a guest; with a preset a caveat |
 | `init` | yes | caveat | `tiny` maps; `none` is refused (the guest always runs the init) |
 | `nesting` | yes | refused | ns-only |
-| `init-dumpable` | yes | refused | ns-only |
+| `init-dumpable` | yes | refused | ns-only (a preset that sets it: caveat) |
 | `compat32` | yes | refused | ns-only |
 | `compat-pids` | yes | refused | ns-only (pids come from the guest kernel) |
-| `idmap` | yes | caveat | `single` is accepted; `full` is refused |
+| `idmap` | yes | caveat | `single` is accepted; `full` is refused (the service preset's `full`: caveat) |
 | `user` | yes | refused | the guest init runs as root |
 | `restart` | yes | yes | handled by the supervisor, same on both backends |
 | `max-restarts` | yes | yes | handled by the supervisor, same on both backends |
@@ -124,7 +124,7 @@ Which keys each backend accepts. `refused` stops a start with an error naming th
 | `policy` | yes | n/a | resolved before the backend |
 | `policy-data` | yes | n/a | resolved before the backend |
 | `policy-root` | yes | n/a | resolved before the backend |
-| `preset-applied` | yes | n/a | resolved before the backend |
+| `preset-applied` | yes | n/a | resolved before the backend; on `qemu` the ns-only keys its preset sets become caveats, not refusals |
 | `parent` | yes | refused | ns-only |
 | `argv` | yes | yes | sent to the guest init |
 
