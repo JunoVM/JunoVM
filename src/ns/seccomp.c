@@ -22,6 +22,26 @@
 #define JUNO_AUDIT_ARCH AUDIT_ARCH_X86_64
 #elif defined(__aarch64__)
 #define JUNO_AUDIT_ARCH AUDIT_ARCH_AARCH64
+#elif defined(__riscv) && __riscv_xlen == 64
+#define JUNO_AUDIT_ARCH AUDIT_ARCH_RISCV64
+#elif defined(__mips__) && _MIPS_SIM == _ABI64
+# if defined(__MIPSEL__)
+#  define JUNO_AUDIT_ARCH AUDIT_ARCH_MIPSEL64
+# else
+#  define JUNO_AUDIT_ARCH AUDIT_ARCH_MIPS64
+# endif
+#elif defined(__mips__) && _MIPS_SIM == _ABIN32
+# if defined(__MIPSEL__)
+#  define JUNO_AUDIT_ARCH AUDIT_ARCH_MIPSEL64N32
+# else
+#  define JUNO_AUDIT_ARCH AUDIT_ARCH_MIPS64N32
+# endif
+#elif defined(__mips__)
+# if defined(__MIPSEL__)
+#  define JUNO_AUDIT_ARCH AUDIT_ARCH_MIPSEL
+# else
+#  define JUNO_AUDIT_ARCH AUDIT_ARCH_MIPS
+# endif
 #else
 #error "seccomp: unsupported architecture"
 #endif
