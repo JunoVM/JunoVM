@@ -1,11 +1,7 @@
 /* Copyright 2026, Dario Casalinuovo.
  * SPDX-License-Identifier: LGPL-2.1-or-later */
-/* Windows implementation of the egress proxy and the host-side egress rules of
- * the platform seam (src/platform.h).  The proxy itself is plain sockets and
- * carries over unchanged (src/ns/proxy.c:26); the netns topology does not: on
- * Windows the listener runs in a helper process on the host and the guest (or
- * the container) routes through it.  Stub: every entry returns -ENOTSUP and
- * names the API it will use. */
+/* Windows egress proxy and host-side egress rules stub: the listener runs in a
+ * host helper process, as there is no netns. Every entry returns -ENOTSUP. */
 
 #include "../platform.h"
 #include "win.h"

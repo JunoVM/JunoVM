@@ -1,12 +1,8 @@
 /* Copyright 2026, Dario Casalinuovo.
  * SPDX-License-Identifier: LGPL-2.1-or-later */
-/* The Windows containers backend: cells through the Host Compute Service (HCS),
- * the vmcompute service that Docker's hcsshim also drives.  Process isolation
- * puts the payload in a server silo on the host kernel; Hyper-V isolation puts
- * it in a utility VM.  Stub: every entry returns -ENOTSUP and names the API it
- * will use.  The HCS create document (its JSON schema) is the surface where the
- * spec keys map; its field names are not invented here and must be taken from
- * the SDK before anything is written. */
+/* Windows containers backend stub, on the Host Compute Service (HCS). Every
+ * entry returns -ENOTSUP. Field names of the HCS create document must come
+ * from the SDK schema. */
 
 #include "../internal.h"
 #include "../platform.h"

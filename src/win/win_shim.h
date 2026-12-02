@@ -3,12 +3,8 @@
 #ifndef JUNO_WIN_SHIM_H
 #define JUNO_WIN_SHIM_H
 
-/* Just enough of the Win32 type vocabulary to syntax-check the Windows stubs
- * under src/win with gcc -fsyntax-only -D_WIN32 on a Linux host with no MinGW
- * installed (make win-stubs).  With a real toolchain the SDK header is used
- * instead and nothing here is seen.  No function is declared: every stub only
- * names the API it will call in a comment, so nothing can drift from the real
- * headers. */
+/* Win32 types just enough for `make win-stubs` to syntax-check the stubs on a
+ * Linux host without MinGW; unused with a real toolchain. */
 
 #if !defined(_WIN32)
 #error "win_shim.h is only included from Windows code (-D_WIN32 with make win-stubs)"

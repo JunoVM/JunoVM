@@ -1,10 +1,7 @@
 /* Copyright 2026, Dario Casalinuovo.
  * SPDX-License-Identifier: LGPL-2.1-or-later */
-/* Windows implementation of the control transport of the platform seam
- * (src/platform.h): named pipes in place of AF_UNIX sockets, and duplicated
- * handles in place of SCM_RIGHTS.  Stub: every entry returns -ENOTSUP and
- * names the API it will use; the frame format itself (u32 length + JSON,
- * src/ctl.c:299) is portable and needs no port. */
+/* Windows control transport stub: named pipes and duplicated handles in place
+ * of AF_UNIX sockets and SCM_RIGHTS. Every entry returns -ENOTSUP. */
 
 #include "../platform.h"
 #include "win.h"

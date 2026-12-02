@@ -1376,7 +1376,7 @@ static int list_add(long **list, int *count, int *cap, long nr)
 	return 0;
 }
 
-/* file: profile list — a name known to sc_names, a bare number, i386:NAME/NUMBER for the
+/* file: profile list: a name known to sc_names, a bare number, i386:NAME/NUMBER for the
  * compat arch; # comments and blank lines ignored. Deny-list entries are refused. */
 int ns_seccomp_parse(const char *path, long **out_nrs, int *out_nn, long **out_nrs32, int *out_nn32,
 		     char *why, size_t wlen)

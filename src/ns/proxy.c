@@ -18,10 +18,8 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-/* Egress proxy for cells that may reach a few named endpoints and nothing else.
- * The listener lives inside the cell's network namespace (127.0.0.1:3128); the
- * process serving it stays in the host's, resolves names there and connects
- * out only to exact allowlisted host:port pairs. */
+/* Egress proxy: the listener is in the cell's netns (127.0.0.1:3128), the
+ * serving process stays in the host's and connects only to allowlisted host:port. */
 
 #define PROXY_PORT 3128
 #define HEAD_MAX 8192

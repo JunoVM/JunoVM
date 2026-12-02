@@ -1,11 +1,7 @@
 /* Copyright 2026, Dario Casalinuovo.
  * SPDX-License-Identifier: LGPL-2.1-or-later */
-/* The qemu backend on a Windows host.  The command lines come from the shared
- * generator of src/qemu.c (juno_qemu_dry_run) with WHPX as the first
- * accelerator; the launcher and the guest channel are the Windows parts.
- * Stub: everything that touches the host returns -ENOTSUP and names the API it
- * will use.  Registered under the same backend name "qemu" (src/win/win.h) so
- * spec files do not change between hosts. */
+/* The qemu backend on a Windows host, registered under the name "qemu" so
+ * specs port between hosts. Stub: whatever touches the host returns -ENOTSUP. */
 
 #include "../internal.h"
 #include "../platform.h"
@@ -88,7 +84,7 @@ static int qemu_win_exec(juno_cell *c, char *const argv[], int *status)
 {
 	/* TODO Windows: the guest channel (virtio-serial over a WinSock2 socket)
 	 * carries the exec frames of docs/protocol.md; descriptors are streams,
-	 * as on the Linux qemu plan (docs/backends.md "Caveats"). */
+	 * as on the Linux qemu backend (docs/backends.md "Caveats"). */
 	(void)c;
 	(void)argv;
 	(void)status;

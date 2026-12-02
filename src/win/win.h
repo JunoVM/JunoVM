@@ -3,11 +3,8 @@
 #ifndef JUNO_WIN_H
 #define JUNO_WIN_H
 
-/* Windows-side declarations of the stubs under src/win.
- * A Windows build registers these two backends in src/backend.c's table
- * (src/backend.c:8) in place of the Linux ones: juno_qemu_win_backend keeps
- * the name "qemu" so spec files do not change, and the ns backend has no
- * Windows counterpart. */
+/* Declarations of the Windows stubs, registered in src/backend.c in place of
+ * the Linux backends. */
 
 #include "../internal.h"
 #include "../platform.h"

@@ -1284,7 +1284,7 @@ static int sh_build_spec(juno_spec *spec, struct sh_opts *o, const char *home, c
 		if (rc)
 			return fail("sh: --hide", rc);
 	}
-	/* $XDG_RUNTIME_DIR masked, so the session sockets behind it are out of reach — unless an
+	/* $XDG_RUNTIME_DIR masked, so the session sockets behind it are out of reach - unless an
 	 * --allow reopened a socket inside it: the masks are applied last and would cover the bind */
 	if (getenv("XDG_RUNTIME_DIR") && !sh_socket_under_xdg(o, getenv("XDG_RUNTIME_DIR")) &&
 	    juno_spec_set_option(spec, "mask-opt", getenv("XDG_RUNTIME_DIR")))
