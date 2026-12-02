@@ -890,6 +890,43 @@ static const long allow_default[] = {
 #ifdef __NR_memfd_create
 	N(__NR_memfd_create),
 #endif
+/* SysV IPC: every cell has its own IPC namespace */
+#ifdef __NR_shmget
+	N(__NR_shmget),
+#endif
+#ifdef __NR_shmat
+	N(__NR_shmat),
+#endif
+#ifdef __NR_shmdt
+	N(__NR_shmdt),
+#endif
+#ifdef __NR_shmctl
+	N(__NR_shmctl),
+#endif
+#ifdef __NR_semget
+	N(__NR_semget),
+#endif
+#ifdef __NR_semop
+	N(__NR_semop),
+#endif
+#ifdef __NR_semctl
+	N(__NR_semctl),
+#endif
+#ifdef __NR_semtimedop
+	N(__NR_semtimedop),
+#endif
+#ifdef __NR_msgget
+	N(__NR_msgget),
+#endif
+#ifdef __NR_msgsnd
+	N(__NR_msgsnd),
+#endif
+#ifdef __NR_msgrcv
+	N(__NR_msgrcv),
+#endif
+#ifdef __NR_msgctl
+	N(__NR_msgctl),
+#endif
 };
 
 #ifdef __x86_64__
@@ -919,6 +956,11 @@ static const long allow_default_i386[] = {
 	319, 328, 240, 449, 122, 116, 355, 356, 140, 192, 197, 195, 196, 268, 269, 221,
 	194, 193, 239, 142, 213, 214, 203, 204, 208, 210, 199, 201, 200, 202, 209, 211,
 	205, 206, 198, 207, 212, 191, 8, 323,
+	243, 244, 119,
+	/* SysV IPC (own IPC namespace): ipc, shm*, sem*, msg* */
+	117, 393, 394, 395, 396, 397, 398, 399, 400, 401, 402,
+	/* the time64 calls 32-bit glibc tries first */
+	403, 406, 407, 408, 409, 410, 411, 412, 413, 414, 417, 420, 421, 422, 423,
 };
 
 #define I386_CLONE 120

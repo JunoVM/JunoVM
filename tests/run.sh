@@ -568,6 +568,14 @@ else
 	skp compat32-i386-denylist "no 32-bit test program: gcc -m32 -nostdlib failed or the kernel has no IA32 emulation (the filter is still checked by api-seccomp-filter-interpreted)"
 fi
 
+# ordinary libc programs under the default filter: 64-bit, and 32-bit with compat32
+if cc -pthread -o "$T/libc64" "$ROOT/tests/libc_calls.c" 2>/dev/null; then
+	out=$(J --bind-ro "$T/libc64:/l64" -- /l64); [ "$out" = "libc-calls ok" ]; r=$?; chk libc-calls-64 "TLS, signals, fork, select, SysV shm, clock: $out"
+else skp libc-calls-64 "cc failed"; fi
+if cc -m32 -pthread -o "$T/libc32" "$ROOT/tests/libc_calls.c" 2>/dev/null && "$T/libc32" >/dev/null 2>&1; then
+	out=$(J --compat32 --bind-ro "$T/libc32:/l32" -- /l32); [ "$out" = "libc-calls ok" ]; r=$?; chk libc-calls-32 "i386 glibc with compat32: TLS, sigreturn, fork, select, SysV shm, clock: $out"
+else skp libc-calls-32 "no 32-bit glibc toolchain or no IA32 emulation"; fi
+
 # terminals
 if command -v script >/dev/null; then
 	out=$(script -qc "stty rows 31 cols 97; $JUNO run -t -- sh -c 'tty; stty size'" /dev/null < /dev/null | tr -d '\r')
