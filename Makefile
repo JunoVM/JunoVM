@@ -1,7 +1,10 @@
 # Copyright 2026, Dario Casalinuovo.
 # SPDX-License-Identifier: LGPL-2.1-or-later
 CC      ?= cc
-CFLAGS  := -std=c11 -D_GNU_SOURCE -O2 -g -Wall -Wextra -Werror -fPIC -Iinclude
+CFLAGS  := -std=c11 -D_GNU_SOURCE -O2 -g -Wall -Wextra -Werror -fPIC -Iinclude \
+           -D_FORTIFY_SOURCE=2 -fstack-protector-strong -fstack-clash-protection -fcf-protection
+# hardening for every executable and for libjuno.so (not the -static test helpers)
+LDFLAGS := -Wl,-z,relro,-z,now,-z,noexecstack
 SRCS    := src/spec.c src/error.c src/backend.c src/qemu.c src/probe.c src/specfile.c src/json.c src/ctl.c src/supervisor.c \
            src/ns/start.c src/ns/root.c src/ns/dev.c src/ns/idmap.c src/ns/init.c \
            src/ns/harden.c src/ns/seccomp.c src/ns/landlock.c src/ns/cgroup.c \
@@ -27,7 +30,7 @@ build/libjuno.a: $(OBJS)
 # shared library: only the juno_* API is exported (src/libjuno.map), everything else stays local
 build/libjuno.so.0.1.0: $(OBJS) src/libjuno.map
 	@mkdir -p build
-	$(CC) $(CFLAGS) -shared -Wl,-soname,libjuno.so.0 -Wl,--version-script=src/libjuno.map $(OBJS) -o $@
+	$(CC) $(CFLAGS) -shared $(LDFLAGS) -Wl,-soname,libjuno.so.0 -Wl,--version-script=src/libjuno.map $(OBJS) -o $@
 	ln -sf libjuno.so.0.1.0 build/libjuno.so.0
 	ln -sf libjuno.so.0 build/libjuno.so
 
@@ -36,17 +39,17 @@ build/juno-init: tools/init.c
 	$(CC) $(CFLAGS) -static $< -o $@
 
 build/juno: tools/juno.c build/libjuno.a
-	$(CC) $(CFLAGS) $< build/libjuno.a -o $@
+	$(CC) $(CFLAGS) $< build/libjuno.a $(LDFLAGS) -o $@
 
 build/api_test: tests/api_test.c build/libjuno.a
-	$(CC) $(CFLAGS) -pthread $< build/libjuno.a -o $@
+	$(CC) $(CFLAGS) -pthread $< build/libjuno.a $(LDFLAGS) -o $@
 
 # links only the public API against the shared library
 build/so_test: tests/so_test.c build/libjuno.so.0.1.0
-	$(CC) $(CFLAGS) $< -Lbuild -ljuno -Wl,-rpath,'$$ORIGIN' -o $@
+	$(CC) $(CFLAGS) $< -Lbuild -ljuno -Wl,-rpath,'$$ORIGIN' $(LDFLAGS) -o $@
 
 build/json_fuzz: tests/json_fuzz.c src/json.c src/json.h
-	$(CC) $(CFLAGS) tests/json_fuzz.c src/json.c -o $@
+	$(CC) $(CFLAGS) tests/json_fuzz.c src/json.c $(LDFLAGS) -o $@
 
 build/juno_helper: tests/helper.c
 	@mkdir -p build
@@ -142,14 +145,14 @@ build-asan/libjuno.a: $(AOBJS)
 	ar rcs $@ $^
 
 build-asan/juno: tools/juno.c build-asan/libjuno.a
-	$(CC) $(CFLAGS) $(ASAN) $< build-asan/libjuno.a -o $@
+	$(CC) $(CFLAGS) $(ASAN) $< build-asan/libjuno.a $(LDFLAGS) -o $@
 
 build-asan/json_fuzz: tests/json_fuzz.c src/json.c src/json.h
 	@mkdir -p build-asan
-	$(CC) $(CFLAGS) $(ASAN) tests/json_fuzz.c src/json.c -o $@
+	$(CC) $(CFLAGS) $(ASAN) tests/json_fuzz.c src/json.c $(LDFLAGS) -o $@
 
 build-asan/api_test: tests/api_test.c build-asan/libjuno.a
-	$(CC) $(CFLAGS) $(ASAN) -pthread $< build-asan/libjuno.a -o $@
+	$(CC) $(CFLAGS) $(ASAN) -pthread $< build-asan/libjuno.a $(LDFLAGS) -o $@
 
 test-asan: build/juno-init build-asan/juno build-asan/api_test build-asan/json_fuzz build/juno_helper build/juno_helper32
 	@rm -f build-asan/report.*; rc=0; export JUNO_TEST_TMP=$$(mktemp -d /tmp/juno-make.XXXXXX); \
@@ -212,7 +215,8 @@ FUZZ_SAN  ?= address,undefined
 FUZZ_DIR  := build-fuzz$(if $(findstring address,$(FUZZ_SAN)),,-$(subst $(comma),_,$(FUZZ_SAN)))
 FUZZ_CC   ?= clang
 FUZZ_CFLAGS := -std=c11 -D_GNU_SOURCE -O1 -g -Wall -Wextra -Werror -Iinclude \
-               -fsanitize=fuzzer,$(FUZZ_SAN) -fno-sanitize-recover=undefined -fno-omit-frame-pointer
+               -fsanitize=fuzzer,$(FUZZ_SAN) -fno-sanitize-recover=undefined -fno-omit-frame-pointer \
+               -D_FORTIFY_SOURCE=2 -fstack-protector-strong -fstack-clash-protection -fcf-protection
 FUZZ_OBJS := $(SRCS:%.c=$(FUZZ_DIR)/%.o)
 FUZZ_NAMES := ctl specfile policy idmap
 FUZZ_BIN  := $(FUZZ_NAMES:%=$(FUZZ_DIR)/fuzz_%)
@@ -226,7 +230,7 @@ $(FUZZ_DIR)/libjuno.a: $(FUZZ_OBJS)
 	ar rcs $@ $^
 
 $(FUZZ_DIR)/fuzz_%: tests/fuzz/fuzz_%.c $(FUZZ_DIR)/libjuno.a
-	$(FUZZ_CC) $(FUZZ_CFLAGS) $< $(FUZZ_DIR)/libjuno.a -o $@
+	$(FUZZ_CC) $(FUZZ_CFLAGS) $< $(FUZZ_DIR)/libjuno.a $(LDFLAGS) -o $@
 
 fuzz: $(FUZZ_BIN)
 
