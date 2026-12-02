@@ -1,3 +1,10 @@
+# share cfg
+virtiofsd
+--socket-path=@RUN@/fs-cfg.sock
+--shared-dir=@RUN@/cfg
+--sandbox=none
+--readonly
+
 # share root
 virtiofsd
 --socket-path=@RUN@/fs-root.sock
@@ -39,20 +46,23 @@ node,memdev=mem0
 -initrd
 /boot/juno-initrd.img
 -append
-console=ttyS0 panic=-1 reboot=k init=/juno-init root=root rootfstype=virtiofs ro
+console=ttyS0 panic=-1 quiet rdinit=/init
+-chardev
+socket,id=chr-cfg,path=@RUN@/fs-cfg.sock
+-device
+vhost-user-fs-pci,chardev=chr-cfg,tag=cfg
 -chardev
 socket,id=chr-root,path=@RUN@/fs-root.sock
 -device
 vhost-user-fs-pci,chardev=chr-root,tag=root
--device
-vhost-vsock-pci,guest-cid=@CID@
 
-# guest (sent over vsock)
+# cfg (the file /cfg/run in the guest)
 hostname=guest1
 cwd=/work
 net=none
 tty=no
-timeout-ms=30000 (host side)
+share=virtiofs
+root=root:ro
 env=A=1
 env=B=two words
 argv=/bin/env

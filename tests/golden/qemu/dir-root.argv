@@ -1,3 +1,10 @@
+# share cfg
+virtiofsd
+--socket-path=@RUN@/fs-cfg.sock
+--shared-dir=@RUN@/cfg
+--sandbox=none
+--readonly
+
 # share root
 virtiofsd
 --socket-path=@RUN@/fs-root.sock
@@ -7,7 +14,7 @@ virtiofsd
 # boot
 qemu-system-x86_64
 -M
-microvm
+q35
 -accel
 kvm
 -accel
@@ -38,20 +45,24 @@ node,memdev=mem0
 -initrd
 /boot/juno-initrd.img
 -append
-console=ttyS0 panic=-1 reboot=k init=/juno-init root=root rootfstype=virtiofs rw
+console=ttyS0 panic=-1 quiet rdinit=/init
+-chardev
+socket,id=chr-cfg,path=@RUN@/fs-cfg.sock
+-device
+vhost-user-fs-pci,chardev=chr-cfg,tag=cfg
 -chardev
 socket,id=chr-root,path=@RUN@/fs-root.sock
 -device
-vhost-user-fs-device,chardev=chr-root,tag=root
--device
-vhost-vsock-device,guest-cid=@CID@
+vhost-user-fs-pci,chardev=chr-root,tag=root
 
-# guest (sent over vsock)
+# cfg (the file /cfg/run in the guest)
 hostname=juno
 cwd=/
 net=none
 tty=no
 pids=64
+share=virtiofs
+root=root:rw
 argv=/bin/sh
 argv=-c
 argv=echo hi

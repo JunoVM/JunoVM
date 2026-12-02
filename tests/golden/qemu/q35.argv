@@ -9,6 +9,13 @@ qcow2
 qcow2
 @RUN@/root.qcow2
 
+# share cfg
+virtiofsd
+--socket-path=@RUN@/fs-cfg.sock
+--shared-dir=@RUN@/cfg
+--sandbox=none
+--readonly
+
 # boot
 qemu-system-x86_64
 -M
@@ -34,26 +41,34 @@ unix:@RUN@/qmp.sock,server,nowait
 512M
 -smp
 1
+-object
+memory-backend-memfd,id=mem0,size=512M,share=on
+-numa
+node,memdev=mem0
 -kernel
 /boot/vmlinuz
 -initrd
 /boot/juno-initrd.img
 -append
-console=ttyS0 panic=-1 reboot=k init=/juno-init root=/dev/vda rw
+console=ttyS0 panic=-1 quiet rdinit=/init
 -drive
 file=@RUN@/root.qcow2,if=none,id=root,format=qcow2
 -device
 virtio-blk-pci,drive=root
+-chardev
+socket,id=chr-cfg,path=@RUN@/fs-cfg.sock
 -device
-vhost-vsock-pci,guest-cid=@CID@
+vhost-user-fs-pci,chardev=chr-cfg,tag=cfg
 -netdev
 user,id=net0,ipv4=on,ipv6=off
 -device
 virtio-net-pci,netdev=net0
 
-# guest (sent over vsock)
+# cfg (the file /cfg/run in the guest)
 hostname=juno
 cwd=/
 net=nat
 tty=no
+share=virtiofs
+root=blk:/dev/vda:rw
 argv=/bin/true

@@ -47,6 +47,17 @@ reject egress "egress-deny" --net nat --egress-deny 10.0.0.0/8
 reject publish-no-nat "needs net = nat" --publish 8080:80
 reject delegate "'delegate' is ns-only" --delegate
 reject comma-bind "comma" --bind /a,b:/x
+reject nl-env "env contains a newline" --env "X=$(printf 'a\nb')"
+reject nl-cwd "cwd contains a newline" --cwd "$(printf '/a\nb')"
+reject nl-hostname "hostname contains a newline" --hostname "$(printf 'a\nb')"
+reject nl-mount "mount contains a newline" --bind "$(printf '/a\nb'):/x"
+# argv comes after --, so it needs its own check
+err=$("$JUNO" run --backend qemu --qemu.kernel /k --qemu.initrd /i --dry-run --quiet -- "$(printf 'a\nb')" 2>&1 >/dev/null); rc=$?
+if [ $rc -ne 0 ] && case $err in *"argv contains a newline"*) true;; *) false;; esac; then
+	ok reject-nl-argv "refused: $(echo "$err" | head -1)"
+else
+	bad reject-nl-argv "rc=$rc, wanted 'argv contains a newline' in: $err"
+fi
 reject image-with-dir "qemu.image" --qemu.image /i.qcow2 --root dir:/r
 reject bad-backend "unknown backend 'vmware'" --backend vmware
 reject bad-cpus "bad value" --qemu.cpus 0
@@ -62,7 +73,7 @@ case $err in *"belongs to the qemu backend"*) ok ns-refuses-qemu-key "$err";; *)
 err=$("$JUNO" run --dry-run -- /bin/true 2>&1 >/dev/null)
 case $err in *"no dry run"*) ok ns-no-dry-run "$err";; *) bad ns-no-dry-run "$err";; esac
 err=$("$JUNO" run --backend qemu --qemu.kernel /k --qemu.initrd /i --quiet -- /bin/true 2>&1 >/dev/null)
-case $err in *"not implemented"*) ok qemu-start-refused "$err";; *) bad qemu-start-refused "$err";; esac
+case $err in *"JUNO_QEMU_BOOT=1"*) ok qemu-start-refused "$err";; *) bad qemu-start-refused "$err";; esac
 
 # probe lists caveats; the report is on stderr for run, stdout stays pure argv
 "$JUNO" probe --backend qemu | grep -q '^caveat: ' ; r=$?; chk probe-caveats "probe --backend qemu lists caveats"

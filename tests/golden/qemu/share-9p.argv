@@ -1,7 +1,7 @@
 # boot
 qemu-system-x86_64
 -M
-microvm
+q35
 -accel
 kvm
 -accel
@@ -28,22 +28,26 @@ unix:@RUN@/qmp.sock,server,nowait
 -initrd
 /boot/juno-initrd.img
 -append
-console=ttyS0 panic=-1 reboot=k init=/juno-init root=root rootfstype=9p rw
+console=ttyS0 panic=-1 quiet rdinit=/init
+-fsdev
+local,id=fs-cfg,path=@RUN@/cfg,security_model=none,readonly=on
+-device
+virtio-9p-pci,fsdev=fs-cfg,mount_tag=cfg
 -fsdev
 local,id=fs-root,path=/srv/rootfs,security_model=none
 -device
-virtio-9p-device,fsdev=fs-root,mount_tag=root
+virtio-9p-pci,fsdev=fs-root,mount_tag=root
 -fsdev
 local,id=fs-m0,path=/srv/data,security_model=none,readonly=on
 -device
-virtio-9p-device,fsdev=fs-m0,mount_tag=m0
--device
-vhost-vsock-device,guest-cid=@CID@
+virtio-9p-pci,fsdev=fs-m0,mount_tag=m0
 
-# guest (sent over vsock)
+# cfg (the file /cfg/run in the guest)
 hostname=juno
 cwd=/
 net=none
 tty=no
+share=9p
+root=root:rw
 mount=m0:/data:ro
 argv=/bin/true

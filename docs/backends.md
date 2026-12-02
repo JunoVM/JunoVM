@@ -1,6 +1,6 @@
 # Backends
 
-A spec is backend neutral where it can be. `--backend ns|qemu` (spec key `backend`, default `ns`) picks the engine. `ns` runs the payload in namespaces. `qemu` is dry-run only for now: `juno run --backend qemu --dry-run` validates the spec and prints the command lines a boot would run; a real start is refused with `qemu backend: booting is not implemented yet`.
+A spec is backend neutral where it can be. `--backend ns|qemu` (spec key `backend`, default `ns`) picks the engine. `ns` runs the payload in namespaces. `qemu` boots: `juno run --backend qemu` starts a supervisor that launches `virtiofsd` for every share and then qemu, and carries the guest's serial console out on stdout. The start is experimental and needs `JUNO_QEMU_BOOT=1` in the environment; without it a start is refused with `qemu backend: booting is experimental; set JUNO_QEMU_BOOT=1`. `--dry-run` validates the spec and prints the command lines a boot would run.
 
 `juno_start` and `--dry-run` validate the spec against the backend first, before any work. A key the backend cannot honour fails with `qemu backend: 'KEY' is ns-only ...` (code UNSUPPORTED); nothing is silently dropped, except the keys marked "ignored" below, which are listed as caveats (`juno probe --backend qemu`; `juno run` prints them on stderr unless `--quiet`).
 
@@ -14,7 +14,7 @@ Namespaced keys, accepted as spec keys and `--key` options: `qemu.arch` (`x86_64
 
 | Key / setter | Class | ns | qemu |
 |---|---|---|---|
-| `argv`, `env`, `cwd`, `hostname`, `tty`, stdio | neutral | yes | sent to the guest init over vsock |
+| `argv`, `env`, `cwd`, `hostname`, `tty`, stdio | neutral | yes | in the guest's `/cfg/run` (stdio is the serial console) |
 | `root = host-ro` | neutral | read-only host view | read-only share of `/` |
 | `root = dir:PATH` | neutral | yes | read-write share of PATH |
 | `qemu.image` | qemu option | rejected | root disk (qcow2 overlay) |
@@ -40,16 +40,17 @@ Namespaced keys, accepted as spec keys and `--key` options: `qemu.arch` (`x86_64
 
 ## Dry-run output
 
-Sections, each command one argument per line, `\n` escaped: `# prepare` (`qemu-img` overlay), `# share TAG` (one `virtiofsd` per share, virtiofs only), `# boot` (the `qemu-system-ARCH` line), `# guest` (what the host sends over vsock: hostname, cwd, env, argv, mounts, pids). `@RUN@` is the per-cell runtime directory and `@CID@` the vsock context id; the launcher fills both. Goldens: `tests/golden/qemu/*.argv`, run by `tests/qemu_dryrun.sh` (`make test-qemu`).
+Sections, each command one argument per line, `\n` escaped: `# prepare` (`qemu-img` overlay), `# share TAG` (one `virtiofsd` per share, virtiofs only), `# boot` (the `qemu-system-ARCH` line), `# cfg (the file /cfg/run in the guest)` (hostname, cwd, net, tty, pids, share, root, mount, tmpfs, env, argv). `@RUN@` is the per-cell runtime directory; the launcher replaces it with the run directory, writes the `# cfg` section to `cfg/run` and execs the rest. Goldens: `tests/golden/qemu/*.argv`, run by `tests/qemu_dryrun.sh` (`make test-qemu`).
 
 ## Caveats
 
 - ns: shares the host kernel; qemu: its own kernel, so the VM is the boundary and there is no seccomp or landlock inside.
-- qemu: exec, tty and logs go through the vsock protocol (frame format of `protocol.md`); descriptors are copied as streams.
+- qemu: the console is the serial line: the guest's stdout comes out of `juno run` line by line, and there is no tty and no exec into a running guest yet (the vsock frames of `protocol.md` are not written, so nothing is copied as a stream either).
+- qemu: `net = nat` is user-mode networking on the host; the nat network is not configured inside the guest yet.
 - qemu: the host `/` share for `host-ro` exposes the host's files read-only to the guest; prefer `qemu.image`.
 - qemu: virtiofs needs `virtiofsd` on the host; 9p does not, but is slower. The dry run does not check that any binary, kernel or path exists.
-- qemu: `juno_cell_pid` will be the VM process, not the payload.
+- qemu: `juno_cell_pid` will be the supervisor process, which owns qemu and the virtiofsd children, not the payload.
 
 ## What a real boot needs (not done)
 
-virtiofsd launch and teardown, qcow2 overlay creation, CID and runtime dir allocation, a guest `juno-init` with a vsock listener and the exec/tty/log frames, a kernel and initramfs build, supervisor wait/kill through QMP, memory overhead and publish checks.
+The vsock exec/tty/log frames of `protocol.md`, the qcow2 flows behind `qemu.image` (overlay creation), kill through QMP, and memory overhead (the boot asks for the spec's `-m` and does not account for qemu's own).
