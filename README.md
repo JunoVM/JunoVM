@@ -17,7 +17,7 @@ make test-asan       # the same under AddressSanitizer and UBSan
 make test-adversarial
 make initrd          # build/juno-initrd.img, the guest init for the qemu backend (needs cpio)
 make diverse         # a build whose code layout is reordered with a fresh random seed (needs ../xdlinker)
-make install PREFIX=/usr/local DESTDIR=   # juno, libjuno.a, juno.h, juno.pc and libexec/juno/juno-init
+make install PREFIX=/usr/local DESTDIR=   # juno, the libraries, juno.h, juno.pc, libexec/juno/juno-init and, with cpio, juno-initrd.img
 ```
 `juno-init` is the program that runs as pid 1 of every cell with the default `--init tiny`. It is found through `$JUNO_INIT`, the path compiled into the library, `../libexec/juno/juno-init` next to the running binary, the usual prefixes, or (inside a nesting cell) `/dev/.juno-init`. A start fails if it cannot be found.
 

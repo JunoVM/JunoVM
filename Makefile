@@ -201,12 +201,17 @@ build/juno.pc: Makefile include/juno.h
 	@mkdir -p build
 	@printf 'prefix=$(PREFIX)\nlibdir=$${prefix}/lib\nincludedir=$${prefix}/include\n\nName: juno\nDescription: rootless container engine library\nVersion: 0.1.0\nLibs: -L$${libdir} -ljuno\nCflags: -I$${includedir}\n' > $@
 
-install: all initrd build/juno.pc
+install: all build/juno.pc
 	install -d $(DESTDIR)$(PREFIX)/bin $(DESTDIR)$(PREFIX)/lib/pkgconfig $(DESTDIR)$(PREFIX)/include
 	install -m 755 build/juno $(DESTDIR)$(PREFIX)/bin/juno
 	install -d $(DESTDIR)$(PREFIX)/libexec/juno
 	install -m 755 build/juno-init $(DESTDIR)$(PREFIX)/libexec/juno/juno-init
-	install -m 644 build/juno-initrd.img $(DESTDIR)$(PREFIX)/libexec/juno/juno-initrd.img
+	@if command -v cpio >/dev/null 2>&1; then \
+		$(MAKE) --no-print-directory initrd && \
+		install -m 644 build/juno-initrd.img $(DESTDIR)$(PREFIX)/libexec/juno/juno-initrd.img; \
+	else \
+		echo "juno: cpio not found: the qemu guest initrd is not installed (install cpio, then make initrd)"; \
+	fi
 	install -m 644 build/libjuno.a $(DESTDIR)$(PREFIX)/lib/libjuno.a
 	install -m 755 build/libjuno.so.0.1.0 $(DESTDIR)$(PREFIX)/lib/libjuno.so.0.1.0
 	ln -sf libjuno.so.0.1.0 $(DESTDIR)$(PREFIX)/lib/libjuno.so.0
