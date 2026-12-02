@@ -197,7 +197,8 @@ test-asan: build/juno-init build-asan/juno build-asan/api_test build-asan/json_f
 PREFIX ?= /usr/local
 DESTDIR ?=
 
-build/juno.pc: Makefile include/juno.h
+# rebuilt every time: it carries PREFIX, which a later make install may change
+build/juno.pc: FORCE
 	@mkdir -p build
 	@printf 'prefix=$(PREFIX)\nlibdir=$${prefix}/lib\nincludedir=$${prefix}/include\n\nName: juno\nDescription: rootless container engine library\nVersion: 0.1.0\nLibs: -L$${libdir} -ljuno\nCflags: -I$${includedir}\n' > $@
 
@@ -266,4 +267,6 @@ fuzz-run: fuzz
 			-artifact_prefix=$(FUZZ_DIR)/artifacts/ $(FUZZ_DIR)/work-$$n tests/fuzz/corpus/$$n || rc=1; \
 	done; exit $$rc
 
-.PHONY: all test test-qemu test-go test-adversarial test-cgroup test-asan check-tmp install uninstall clean fuzz fuzz-run initrd
+FORCE:
+
+.PHONY: FORCE all test test-qemu test-go test-adversarial test-cgroup test-asan check-tmp install uninstall clean fuzz fuzz-run initrd
