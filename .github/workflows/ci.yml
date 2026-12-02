@@ -1,0 +1,50 @@
+# Copyright 2026, Dario Casalinuovo.
+# SPDX-License-Identifier: LGPL-2.1-or-later
+name: ci
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+      - name: Tools the suites use
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-multilib cpio passt uidmap tmux busybox python3 bsdextrautils
+      - name: Allow unprivileged user namespaces
+        # Ubuntu 24.04 restricts them through AppArmor; cells need them
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: make
+      - run: make test
+  cross:
+    # every CPU the README lists builds; aarch64 must, the others report
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { triplet: aarch64-linux-gnu, required: true }
+          - { triplet: i686-linux-gnu, required: false }
+          - { triplet: arm-linux-gnueabihf, required: false }
+          - { triplet: riscv64-linux-gnu, required: false }
+          - { triplet: powerpc64le-linux-gnu, required: false }
+          - { triplet: powerpc64-linux-gnu, required: false }
+          - { triplet: s390x-linux-gnu, required: false }
+          - { triplet: mips64el-linux-gnuabi64, required: false }
+          - { triplet: mipsel-linux-gnu, required: false }
+    continue-on-error: ${{ !matrix.required }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cross compiler and its libc
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-${{ matrix.triplet }}
+      - run: make CC=${{ matrix.triplet }}-gcc build/libjuno.a build/libjuno.so.0.1.0 build/juno build/juno-init build/juno-qinit
+      - run: file build/juno build/juno-init

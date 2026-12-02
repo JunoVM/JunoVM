@@ -1,0 +1,53 @@
+# Copyright 2026, Dario Casalinuovo.
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# A v* tag builds juno on x86_64 and aarch64 and attaches the installed tree
+# to the GitHub release, with SHA256SUMS.
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-24.04 }
+          - { arch: aarch64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cpio
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: make
+      - name: Smoke test
+        run: build/juno run -- true
+      - name: Package
+        run: |
+          name=juno-${GITHUB_REF_NAME}-linux-${{ matrix.arch }}
+          make install PREFIX=/usr/local DESTDIR=$PWD/stage/$name
+          cp README.md LICENSE stage/$name/
+          tar -C stage -czf $name.tar.gz $name
+      - uses: actions/upload-artifact@v4
+        with:
+          name: juno-${{ matrix.arch }}
+          path: juno-*.tar.gz
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - run: sha256sum juno-*.tar.gz > SHA256SUMS
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes
+          gh release upload "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --clobber juno-*.tar.gz SHA256SUMS
