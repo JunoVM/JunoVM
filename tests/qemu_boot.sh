@@ -16,6 +16,7 @@ EXTRA_CLEANUP='pids=$(cat "$T/virtiofsd.pids" 2>/dev/null); [ -n "$pids" ] && ki
 cat > "$B/qemu-system-x86_64" <<'EOF'
 #!/bin/sh
 printf '%s\n' "$@" > "$T/qemu.log"
+ls /proc/self/fd > "$T/qemu.fds"
 run=$(printf '%s\n' "$@" | sed -n 's|^unix:\(.*\)/qmp\.sock.*|\1|p')
 if [ -n "$run" ]; then
 	stat -c %a "$run" > "$T/rundir.mode"
@@ -56,7 +57,8 @@ else
 	bad boot-refused "rc=$r, wanted 'JUNO_QEMU_BOOT=1' in: $(printf '%s' "$out" | head -c 200)"
 fi
 
-out=$(boot marker 2>&1); r=$?
+# fd 9 stays open in the caller: qemu must not inherit it
+out=$(boot marker 2>&1 9</dev/null); r=$?
 if [ $r -ne 7 ]; then
 	case $out in
 	*"Function not implemented"*|*"nested cells"*|*"Operation not permitted"*)
@@ -64,6 +66,12 @@ if [ $r -ne 7 ]; then
 		summary qemu_boot.sh
 		exit $?;;
 	esac
+fi
+
+if [ -s "$T/qemu.fds" ] && ! grep -qx 9 "$T/qemu.fds" && [ "$(sort -n "$T/qemu.fds" | tail -1)" -le 3 ]; then
+	ok boot-fds "qemu sees only its stdio: $(tr '\n' ' ' < "$T/qemu.fds")"
+else
+	bad boot-fds "qemu inherited fds: $(tr '\n' ' ' < "$T/qemu.fds" 2>/dev/null)"
 fi
 
 if [ $r -eq 7 ] && case $out in *JUNO-EXIT*) false;; *) true;; esac; then

@@ -876,6 +876,13 @@ static void supervisor_child(struct boot_cmds *b, const char *rundir, uint64_t t
 				_exit(125);
 			}
 	}
+	/* nothing else of the caller's reaches qemu or its daemons */
+	if (syscall(SYS_close_range, 3U, ~0U, 0U) < 0) {
+		long max = sysconf(_SC_OPEN_MAX);
+
+		for (int fd = 3; fd < (max > 0 && max < 65536 ? max : 65536); fd++)
+			close(fd);
+	}
 	setvbuf(stdout, NULL, _IOLBF, 0);
 	sigaction(SIGTERM, &sa, NULL);
 	sigaction(SIGINT, &sa, NULL);
