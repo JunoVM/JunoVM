@@ -44,7 +44,15 @@ struct ns_ctx {
 #include <unistd.h>
 /* libc fork() takes the malloc locks, which a clone3 child of a threaded
  * process may inherit held; the child path forks with the bare syscall. */
-static inline pid_t ns_rawfork(void) { return (pid_t)syscall(SYS_clone, SIGCHLD, 0, 0, 0, 0); }
+static inline pid_t ns_rawfork(void)
+{
+#if defined(__s390x__)
+	/* s390 takes the stack first, then the flags */
+	return (pid_t)syscall(SYS_clone, 0, SIGCHLD, 0, 0, 0);
+#else
+	return (pid_t)syscall(SYS_clone, SIGCHLD, 0, 0, 0, 0);
+#endif
+}
 
 #define NS_INIT_PROTO "1"
 #define NS_INIT_IN_CELL "/dev/.juno-init"

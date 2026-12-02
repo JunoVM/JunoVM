@@ -1,7 +1,7 @@
 # Copyright 2026, Dario Casalinuovo.
 # SPDX-License-Identifier: LGPL-2.1-or-later
 CC      ?= cc
-CFLAGS  := -std=c11 -D_GNU_SOURCE -O2 -g -Wall -Wextra -Werror -fPIC -Iinclude \
+CFLAGS  := -std=c11 -D_GNU_SOURCE -D_FILE_OFFSET_BITS=64 -D_TIME_BITS=64 -O2 -g -Wall -Wextra -Werror -fPIC -Iinclude \
            -D_FORTIFY_SOURCE=2 -fstack-protector-strong -fstack-clash-protection -fcf-protection
 # hardening for every executable and for libjuno.so (not the -static test helpers)
 LDFLAGS := -Wl,-z,relro,-z,now,-z,noexecstack

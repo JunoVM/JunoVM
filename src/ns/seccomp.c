@@ -24,6 +24,24 @@
 #define JUNO_AUDIT_ARCH AUDIT_ARCH_AARCH64
 #elif defined(__riscv) && __riscv_xlen == 64
 #define JUNO_AUDIT_ARCH AUDIT_ARCH_RISCV64
+#elif defined(__i386__)
+#define JUNO_AUDIT_ARCH AUDIT_ARCH_I386
+#elif defined(__arm__)
+# if defined(__ARMEB__)
+#  define JUNO_AUDIT_ARCH AUDIT_ARCH_ARMEB
+# else
+#  define JUNO_AUDIT_ARCH AUDIT_ARCH_ARM
+# endif
+#elif defined(__powerpc64__)
+# if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+#  define JUNO_AUDIT_ARCH AUDIT_ARCH_PPC64LE
+# else
+#  define JUNO_AUDIT_ARCH AUDIT_ARCH_PPC64
+# endif
+#elif defined(__s390x__)
+#define JUNO_AUDIT_ARCH AUDIT_ARCH_S390X
+#elif defined(__loongarch64)
+#define JUNO_AUDIT_ARCH AUDIT_ARCH_LOONGARCH64
 #elif defined(__mips__) && _MIPS_SIM == _ABI64
 # if defined(__MIPSEL__)
 #  define JUNO_AUDIT_ARCH AUDIT_ARCH_MIPSEL64
@@ -890,6 +908,246 @@ static const long allow_default[] = {
 #ifdef __NR_memfd_create
 	N(__NR_memfd_create),
 #endif
+/* newer calls: openat2 only adds restrictions, Landlock only narrows, pidfds stay in the cell's pid namespace */
+#ifdef __NR_openat2
+	N(__NR_openat2),
+#endif
+#ifdef __NR_faccessat2
+	N(__NR_faccessat2),
+#endif
+#ifdef __NR_epoll_pwait2
+	N(__NR_epoll_pwait2),
+#endif
+#ifdef __NR_pidfd_open
+	N(__NR_pidfd_open),
+#endif
+#ifdef __NR_pidfd_send_signal
+	N(__NR_pidfd_send_signal),
+#endif
+#ifdef __NR_landlock_create_ruleset
+	N(__NR_landlock_create_ruleset),
+#endif
+#ifdef __NR_landlock_add_rule
+	N(__NR_landlock_add_rule),
+#endif
+#ifdef __NR_landlock_restrict_self
+	N(__NR_landlock_restrict_self),
+#endif
+#ifdef __NR_cachestat
+	N(__NR_cachestat),
+#endif
+#ifdef __NR_map_shadow_stack
+	N(__NR_map_shadow_stack),
+#endif
+#ifdef __NR_mseal
+	N(__NR_mseal),
+#endif
+#ifdef __NR_futex_wake
+	N(__NR_futex_wake),
+#endif
+#ifdef __NR_futex_wait
+	N(__NR_futex_wait),
+#endif
+#ifdef __NR_futex_requeue
+	N(__NR_futex_requeue),
+#endif
+/* 32-bit and per-arch variants of the calls above (each arch has only some) */
+#ifdef __NR_set_thread_area
+	N(__NR_set_thread_area),
+#endif
+#ifdef __NR_get_thread_area
+	N(__NR_get_thread_area),
+#endif
+#ifdef __NR_sigreturn
+	N(__NR_sigreturn),
+#endif
+#ifdef __NR_waitpid
+	N(__NR_waitpid),
+#endif
+#ifdef __NR_socketcall
+	N(__NR_socketcall),
+#endif
+#ifdef __NR_ipc
+	N(__NR_ipc),
+#endif
+#ifdef __NR_mmap2
+	N(__NR_mmap2),
+#endif
+#ifdef __NR_fcntl64
+	N(__NR_fcntl64),
+#endif
+#ifdef __NR_fstat64
+	N(__NR_fstat64),
+#endif
+#ifdef __NR_stat64
+	N(__NR_stat64),
+#endif
+#ifdef __NR_lstat64
+	N(__NR_lstat64),
+#endif
+#ifdef __NR_fstatat64
+	N(__NR_fstatat64),
+#endif
+#ifdef __NR__llseek
+	N(__NR__llseek),
+#endif
+#ifdef __NR_llseek
+	N(__NR_llseek),
+#endif
+#ifdef __NR_statfs64
+	N(__NR_statfs64),
+#endif
+#ifdef __NR_fstatfs64
+	N(__NR_fstatfs64),
+#endif
+#ifdef __NR_ugetrlimit
+	N(__NR_ugetrlimit),
+#endif
+#ifdef __NR_sendfile64
+	N(__NR_sendfile64),
+#endif
+#ifdef __NR_truncate64
+	N(__NR_truncate64),
+#endif
+#ifdef __NR_ftruncate64
+	N(__NR_ftruncate64),
+#endif
+#ifdef __NR__newselect
+	N(__NR__newselect),
+#endif
+#ifdef __NR_fadvise64_64
+	N(__NR_fadvise64_64),
+#endif
+#ifdef __NR_arm_fadvise64_64
+	N(__NR_arm_fadvise64_64),
+#endif
+#ifdef __NR_sync_file_range2
+	N(__NR_sync_file_range2),
+#endif
+#ifdef __NR_arm_sync_file_range
+	N(__NR_arm_sync_file_range),
+#endif
+#ifdef __NR_getuid32
+	N(__NR_getuid32),
+#endif
+#ifdef __NR_getgid32
+	N(__NR_getgid32),
+#endif
+#ifdef __NR_geteuid32
+	N(__NR_geteuid32),
+#endif
+#ifdef __NR_getegid32
+	N(__NR_getegid32),
+#endif
+#ifdef __NR_setuid32
+	N(__NR_setuid32),
+#endif
+#ifdef __NR_setgid32
+	N(__NR_setgid32),
+#endif
+#ifdef __NR_setreuid32
+	N(__NR_setreuid32),
+#endif
+#ifdef __NR_setregid32
+	N(__NR_setregid32),
+#endif
+#ifdef __NR_setresuid32
+	N(__NR_setresuid32),
+#endif
+#ifdef __NR_setresgid32
+	N(__NR_setresgid32),
+#endif
+#ifdef __NR_getresuid32
+	N(__NR_getresuid32),
+#endif
+#ifdef __NR_getresgid32
+	N(__NR_getresgid32),
+#endif
+#ifdef __NR_getgroups32
+	N(__NR_getgroups32),
+#endif
+#ifdef __NR_setgroups32
+	N(__NR_setgroups32),
+#endif
+#ifdef __NR_fchown32
+	N(__NR_fchown32),
+#endif
+#ifdef __NR_chown32
+	N(__NR_chown32),
+#endif
+#ifdef __NR_lchown32
+	N(__NR_lchown32),
+#endif
+#ifdef __NR_setfsuid32
+	N(__NR_setfsuid32),
+#endif
+#ifdef __NR_setfsgid32
+	N(__NR_setfsgid32),
+#endif
+#ifdef __NR_clock_gettime64
+	N(__NR_clock_gettime64),
+#endif
+#ifdef __NR_clock_getres_time64
+	N(__NR_clock_getres_time64),
+#endif
+#ifdef __NR_clock_nanosleep_time64
+	N(__NR_clock_nanosleep_time64),
+#endif
+#ifdef __NR_timer_gettime64
+	N(__NR_timer_gettime64),
+#endif
+#ifdef __NR_timer_settime64
+	N(__NR_timer_settime64),
+#endif
+#ifdef __NR_timerfd_gettime64
+	N(__NR_timerfd_gettime64),
+#endif
+#ifdef __NR_timerfd_settime64
+	N(__NR_timerfd_settime64),
+#endif
+#ifdef __NR_utimensat_time64
+	N(__NR_utimensat_time64),
+#endif
+#ifdef __NR_pselect6_time64
+	N(__NR_pselect6_time64),
+#endif
+#ifdef __NR_ppoll_time64
+	N(__NR_ppoll_time64),
+#endif
+#ifdef __NR_recvmmsg_time64
+	N(__NR_recvmmsg_time64),
+#endif
+#ifdef __NR_semtimedop_time64
+	N(__NR_semtimedop_time64),
+#endif
+#ifdef __NR_rt_sigtimedwait_time64
+	N(__NR_rt_sigtimedwait_time64),
+#endif
+#ifdef __NR_futex_time64
+	N(__NR_futex_time64),
+#endif
+#ifdef __NR_sched_rr_get_interval_time64
+	N(__NR_sched_rr_get_interval_time64),
+#endif
+#ifdef __NR_mq_timedsend_time64
+	N(__NR_mq_timedsend_time64),
+#endif
+#ifdef __NR_mq_timedreceive_time64
+	N(__NR_mq_timedreceive_time64),
+#endif
+#ifdef __NR_io_pgetevents_time64
+	N(__NR_io_pgetevents_time64),
+#endif
+#ifdef __NR_cacheflush
+	N(__NR_cacheflush),
+#endif
+/* arm: TLS pointer and cache flush for JITs */
+#ifdef __ARM_NR_set_tls
+	N(__ARM_NR_set_tls),
+#endif
+#ifdef __ARM_NR_cacheflush
+	N(__ARM_NR_cacheflush),
+#endif
 /* SysV IPC: every cell has its own IPC namespace */
 #ifdef __NR_shmget
 	N(__NR_shmget),
@@ -961,6 +1219,8 @@ static const long allow_default_i386[] = {
 	117, 393, 394, 395, 396, 397, 398, 399, 400, 401, 402,
 	/* the time64 calls 32-bit glibc tries first */
 	403, 406, 407, 408, 409, 410, 411, 412, 413, 414, 417, 420, 421, 422, 423,
+	/* openat2 faccessat2 epoll_pwait2 pidfd_open pidfd_send_signal landlock_* cachestat mseal futex_wake/wait/requeue */
+	437, 439, 441, 434, 424, 444, 445, 446, 451, 462, 454, 455, 456,
 };
 
 #define I386_CLONE 120
@@ -1238,6 +1498,8 @@ static int build_allowlist(int nesting, int compat32, int learn, int custom,
 
 	memset(&prog, 0, sizeof prog);
 #ifndef __x86_64__
+	(void)nrs32;
+	(void)nn32;
 	if (compat32)
 		return -ENOTSUP;
 #endif

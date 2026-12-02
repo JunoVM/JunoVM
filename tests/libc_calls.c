@@ -2,13 +2,18 @@
  * SPDX-License-Identifier: LGPL-2.1-or-later */
 /* Ordinary libc calls a real program makes at startup and soon after: TLS
  * and a thread, signal handlers (on i386 the plain ones return through the
- * old sigreturn), fork, select, SysV shared memory, the clock. Built for the
+ * old sigreturn), fork, select, SysV shared memory, the clock, openat2 and
+ * Landlock (newer calls a runtime may use without a fallback). Built for the
  * host and with -m32; prints "libc-calls ok" or the first failure. */
+#include <fcntl.h>
+#include <linux/landlock.h>
+#include <linux/openat2.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
 #include <sys/select.h>
 #include <sys/shm.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -42,6 +47,9 @@ int main(void)
 	CHECK(p != (void *)-1 && shmdt(p) == 0, "shmat");
 	struct timespec ts;
 	CHECK(clock_gettime(CLOCK_MONOTONIC, &ts) == 0, "clock");
+	struct open_how how = { .flags = O_RDONLY | O_DIRECTORY | O_CLOEXEC, .resolve = RESOLVE_NO_SYMLINKS };
+	CHECK(syscall(SYS_openat2, AT_FDCWD, "/", &how, sizeof how) >= 0, "openat2");
+	CHECK(syscall(SYS_landlock_create_ruleset, NULL, 0, LANDLOCK_CREATE_RULESET_VERSION) >= 0, "landlock");
 	printf("libc-calls ok\n");
 	return 0;
 }
