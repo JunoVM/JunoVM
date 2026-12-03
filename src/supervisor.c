@@ -732,6 +732,8 @@ static void exec_req_free(struct exec_req *r)
 	free(r->argv);
 }
 
+int juno_exec_caller_fd = -1;
+
 static void __attribute__((noreturn))
 handle_exec(struct supervisor *sup, int client_fd, const struct rctx *ctx, struct exec_req *req)
 {
@@ -772,6 +774,7 @@ handle_exec(struct supervisor *sup, int client_fd, const struct rctx *ctx, struc
 
 	for (int i = 0; i < 3; i++)
 		dup2(req->fds[i], i);
+	juno_exec_caller_fd = client_fd;
 	rc = juno_cell_exec(sup->cell, req->argv, &status);
 	if (rc < 0)
 		rep_error(client_fd, ctx, -rc, juno_error());

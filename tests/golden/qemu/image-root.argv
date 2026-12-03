@@ -59,6 +59,12 @@ virtio-blk-pci,drive=root
 socket,id=chr-cfg,path=@RUN@/fs-cfg.sock
 -device
 vhost-user-fs-pci,chardev=chr-cfg,tag=cfg
+-device
+virtio-serial-pci
+-chardev
+socket,id=exec,path=@RUN@/exec.sock,server=on,wait=off
+-device
+virtserialport,chardev=exec,name=juno.exec
 
 # cfg (the file /cfg/run in the guest)
 hostname=juno

@@ -24,8 +24,8 @@ argv=/bin/sh -c "echo hi"
 EOF
 cat > "$T/plan.want" <<'EOF'
 root root ro
-mount home /home rw
 tmpfs /tmp
+mount home /home rw
 hostname juno-guest
 cwd /home/juno
 net nat

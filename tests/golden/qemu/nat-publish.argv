@@ -55,6 +55,12 @@ vhost-user-fs-pci,chardev=chr-cfg,tag=cfg
 socket,id=chr-root,path=@RUN@/fs-root.sock
 -device
 vhost-user-fs-pci,chardev=chr-root,tag=root
+-device
+virtio-serial-pci
+-chardev
+socket,id=exec,path=@RUN@/exec.sock,server=on,wait=off
+-device
+virtserialport,chardev=exec,name=juno.exec
 -netdev
 user,id=net0,ipv4=on,ipv6=off,hostfwd=tcp:127.0.0.1:8080-:80,hostfwd=tcp:10.0.0.5:2222-:22
 -device

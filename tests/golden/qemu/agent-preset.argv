@@ -65,6 +65,12 @@ vhost-user-fs-pci,chardev=chr-root,tag=root
 socket,id=chr-m0,path=@RUN@/fs-m0.sock
 -device
 vhost-user-fs-pci,chardev=chr-m0,tag=m0
+-device
+virtio-serial-pci
+-chardev
+socket,id=exec,path=@RUN@/exec.sock,server=on,wait=off
+-device
+virtserialport,chardev=exec,name=juno.exec
 
 # cfg (the file /cfg/run in the guest)
 hostname=juno

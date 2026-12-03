@@ -41,6 +41,12 @@ virtio-9p-pci,fsdev=fs-root,mount_tag=root
 local,id=fs-m0,path=/srv/data,security_model=none,readonly=on
 -device
 virtio-9p-pci,fsdev=fs-m0,mount_tag=m0
+-device
+virtio-serial-pci
+-chardev
+socket,id=exec,path=@RUN@/exec.sock,server=on,wait=off
+-device
+virtserialport,chardev=exec,name=juno.exec
 
 # cfg (the file /cfg/run in the guest)
 hostname=juno

@@ -5,7 +5,11 @@
  * reaps every child and leaves with the payload's status.
  * usage: qinit [--check FILE]  check parses with the same parser and prints the plan only:
  * nothing is mounted, nothing chroots, nothing reboots. */
+#include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
 #include <net/if.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -17,7 +21,10 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
+
+#include "../src/qexec.h"
 
 #define ERRLEN 256
 #define MAX_MNT 64
@@ -211,9 +218,9 @@ static void print_plan(const struct cfg *c)
 {
 	if (c->root_blk) printf("root blk %s %s\n", c->root_dev, c->root_ro ? "ro" : "rw");
 	else printf("root root %s\n", c->root_ro ? "ro" : "rw");
+	for (int i = 0; i < c->ntmp; i++) printf("tmpfs %s\n", c->tmps[i]);
 	for (int i = 0; i < c->nmnt; i++)
 		printf("mount %s %s %s\n", c->mnts[i].tag, c->mnts[i].dst, c->mnts[i].ro ? "ro" : "rw");
-	for (int i = 0; i < c->ntmp; i++) printf("tmpfs %s\n", c->tmps[i]);
 	if (c->hostname[0]) printf("hostname %s\n", c->hostname);
 	if (c->cwd[0]) printf("cwd %s\n", c->cwd);
 	if (c->net[0]) printf("net %s\n", c->net);
@@ -311,13 +318,207 @@ static void loopback_up(void)
 	close(fd);
 }
 
+
+/* the exec agent: commands the host sends on the juno.exec port run next to the payload */
+static int find_port(char *dev, size_t n)
+{
+	DIR *d = opendir("/sys/class/virtio-ports");
+	struct dirent *e;
+	int found = -1;
+
+	if (!d) return -1;
+	while (found < 0 && (e = readdir(d))) {
+		char path[300], name[64] = "";
+		FILE *f;
+
+		if (e->d_name[0] == '.') continue;
+		snprintf(path, sizeof path, "/sys/class/virtio-ports/%s/name", e->d_name);
+		if (!(f = fopen(path, "r"))) continue;
+		if (fgets(name, sizeof name, f)) name[strcspn(name, "\n")] = 0;
+		fclose(f);
+		if (!strcmp(name, QX_PORT)) {
+			snprintf(dev, n, "/dev/%s", e->d_name);
+			found = 0;
+		}
+	}
+	closedir(d);
+	return found;
+}
+
+static int put_all(int fd, const void *p, size_t n)
+{
+	const char *b = p;
+
+	while (n) {
+		ssize_t w = write(fd, b, n);
+
+		if (w < 0 && errno == EINTR) continue;
+		if (w <= 0) return -1;
+		b += w; n -= (size_t)w;
+	}
+	return 0;
+}
+
+static int qx_send(int fd, int type, const void *p, uint32_t n)
+{
+	unsigned char h[QX_HDR];
+
+	h[0] = (unsigned char)type;
+	qx_put32(h + 1, n);
+	if (put_all(fd, h, sizeof h) < 0) return -1;
+	return n ? put_all(fd, p, n) : 0;
+}
+
+struct job { pid_t pid; int in, out, err; };
+
+static void job_close(struct job *j)
+{
+	if (j->in >= 0) close(j->in);
+	if (j->out >= 0) close(j->out);
+	if (j->err >= 0) close(j->err);
+	j->in = j->out = j->err = -1;
+}
+
+static void job_kill(struct job *j)
+{
+	if (j->pid > 0) {
+		kill(-j->pid, SIGKILL);
+		waitpid(j->pid, NULL, 0);
+	}
+	job_close(j);
+	j->pid = -1;
+}
+
+static void job_start(struct job *j, unsigned char *p, uint32_t n, int port)
+{
+	char *argv[MAX_ARG + 1];
+	int argc = 0, in[2], out[2], err[2];
+	unsigned char st[4];
+
+	for (uint32_t i = 0; i < n && argc < MAX_ARG; argc++) {
+		argv[argc] = (char *)p + i;
+		while (i < n && p[i]) i++;
+		i++;
+	}
+	argv[argc] = NULL;
+	if (!argc || p[n - 1] || pipe2(in, O_CLOEXEC) < 0) goto bad;
+	if (pipe2(out, O_CLOEXEC) < 0) { close(in[0]); close(in[1]); goto bad; }
+	if (pipe2(err, O_CLOEXEC) < 0) { close(in[0]); close(in[1]); close(out[0]); close(out[1]); goto bad; }
+	j->pid = fork();
+	if (!j->pid) {
+		setsid();
+		dup2(in[0], 0); dup2(out[1], 1); dup2(err[1], 2);
+		signal(SIGPIPE, SIG_DFL);
+		clearenv();
+		for (int i = 0; i < C.nenv; i++) {
+			char kv[VALLEN], *eq;
+
+			snprintf(kv, sizeof kv, "%s", C.envs[i]);
+			eq = strchr(kv, '=');
+			*eq = 0;
+			setenv(kv, eq + 1, 1);
+		}
+		if (!getenv("PATH")) setenv("PATH", PATH_DEF, 1);
+		if (chdir(C.cwd[0] ? C.cwd : "/") < 0 && chdir("/") < 0) _exit(126);
+		execvp(argv[0], argv);
+		fprintf(stderr, "juno: exec %s: %s\n", argv[0], strerror(errno));
+		_exit(127);
+	}
+	close(in[0]); close(out[1]); close(err[1]);
+	j->in = in[1]; j->out = out[0]; j->err = err[0];
+	if (j->pid < 0) { job_close(j); goto bad; }
+	return;
+bad:
+	j->pid = -1;
+	qx_put32(st, 127u << 8);
+	qx_send(port, QX_EXIT, st, 4);
+}
+
+/* one frame from the host */
+static void on_frame(struct job *j, int type, unsigned char *p, uint32_t n, int port)
+{
+	if (type == QX_RESET) {
+		job_kill(j);
+		qx_send(port, QX_RESET_ACK, p, n);
+	} else if (type == QX_EXEC && j->pid < 0 && n) {
+		job_start(j, p, n, port);
+	} else if (type == QX_STDIN && j->in >= 0) {
+		if (!n || put_all(j->in, p, n) < 0) { close(j->in); j->in = -1; }
+	} else if (type == QX_SIGNAL && j->pid > 0 && n == 1) {
+		kill(-j->pid, p[0]);
+	}
+}
+
+static void __attribute__((noreturn)) exec_agent(void)
+{
+	static unsigned char buf[QX_HDR + QX_MAX];
+	struct job j = { -1, -1, -1, -1 };
+	char dev[300];
+	size_t have = 0;
+	int port = -1;
+
+	signal(SIGPIPE, SIG_IGN);
+	for (int tries = 0; find_port(dev, sizeof dev) < 0; tries++) {
+		if (tries > 50) _exit(0);	/* no port: an old host, nothing to serve */
+		usleep(20000);
+	}
+	if ((port = open(dev, O_RDWR | O_CLOEXEC)) < 0) _exit(0);
+	for (;;) {
+		struct pollfd pf[3] = { { port, POLLIN, 0 }, { j.out, POLLIN, 0 }, { j.err, POLLIN, 0 } };
+
+		if (poll(pf, 3, -1) < 0) { if (errno == EINTR) continue; _exit(1); }
+		for (int s = 1; s < 3; s++) {
+			char out[65536];
+			ssize_t r;
+
+			if (!pf[s].revents) continue;
+			r = read(pf[s].fd, out, sizeof out);
+			if (r > 0) {
+				qx_send(port, s == 1 ? QX_STDOUT : QX_STDERR, out, (uint32_t)r);
+			} else if (r == 0 || errno != EINTR) {
+				close(pf[s].fd);
+				if (s == 1) j.out = -1; else j.err = -1;
+			}
+		}
+		if (j.pid > 0 && j.out < 0 && j.err < 0) {	/* both streams ended: the exit */
+			int status = 0;
+			unsigned char st[4];
+
+			while (waitpid(j.pid, &status, 0) < 0 && errno == EINTR) ;
+			qx_put32(st, (uint32_t)status);
+			qx_send(port, QX_EXIT, st, 4);
+			job_close(&j);
+			j.pid = -1;
+		}
+		if (pf[0].revents & POLLIN) {
+			ssize_t r = read(port, buf + have, sizeof buf - have);
+
+			if (r > 0) have += (size_t)r;
+			while (have >= QX_HDR) {
+				uint32_t n = qx_get32(buf + 1);
+
+				if (n > QX_MAX) { have = 0; break; }	/* garbage: wait for a reset */
+				if (have < QX_HDR + n) break;
+				on_frame(&j, buf[0], buf + QX_HDR, n, port);
+				memmove(buf, buf + QX_HDR + n, have - QX_HDR - n);
+				have -= QX_HDR + n;
+			}
+		} else if (pf[0].revents & (POLLHUP | POLLERR)) {
+			/* no host on the port: drop a half-read frame, stop a running command, nap */
+			have = 0;
+			job_kill(&j);
+			usleep(50000);
+		}
+	}
+}
+
 static void run(void)
 {
 	struct cfg *c = &C;
 	char err[ERRLEN], dst[512];
 	FILE *f;
 	int rc;
-	pid_t pid;
+	pid_t pid, agent;
 
 	if (mount("devtmpfs", "/dev", "devtmpfs", 0, NULL) < 0) fail_errno("mount devtmpfs on /dev");
 	if (mount("proc", "/proc", "proc", 0, NULL) < 0) fail_errno("mount proc on /proc");
@@ -335,11 +536,12 @@ static void run(void)
 	} else {
 		mount_tag("root", "/newroot", c->root_ro, c);
 	}
-	for (int i = 0; i < c->nmnt; i++)
-		mount_tag(c->mnts[i].tag, newroot(dst, sizeof dst, c->mnts[i].dst), c->mnts[i].ro, c);
+	/* tmpfs first: a share below one (a workspace under /tmp) must stay visible */
 	for (int i = 0; i < c->ntmp; i++)
 		if (mount("tmpfs", newroot(dst, sizeof dst, c->tmps[i]), "tmpfs", 0, NULL) < 0)
 			fail_errno(dst);
+	for (int i = 0; i < c->nmnt; i++)
+		mount_tag(c->mnts[i].tag, newroot(dst, sizeof dst, c->mnts[i].dst), c->mnts[i].ro, c);
 	move_into("/dev");
 	move_into("/proc");
 	move_into("/sys");
@@ -349,7 +551,9 @@ static void run(void)
 	if (c->hostname[0] && sethostname(c->hostname, strlen(c->hostname)) < 0) fail_errno("sethostname");
 	loopback_up();
 	if (!strcmp(c->net, "nat")) fprintf(stderr, "qinit: nat not configured yet\n");
-	/* the command */
+	/* the exec agent, then the command */
+	agent = fork();
+	if (!agent) exec_agent();
 	pid = fork();
 	if (pid < 0) fail_errno("fork");
 	if (!pid) {

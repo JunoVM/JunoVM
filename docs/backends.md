@@ -45,7 +45,9 @@ Sections, each command one argument per line, `\n` escaped: `# prepare` (`qemu-i
 ## Caveats
 
 - ns: shares the host kernel; qemu: its own kernel, so the VM is the boundary and there is no seccomp or landlock inside.
-- qemu: the console is the serial line: the guest's stdout comes out of `juno run` line by line, and there is no tty and no exec into a running guest yet (the vsock frames of `protocol.md` are not written, so nothing is copied as a stream either).
+- qemu: the console is the serial line: the guest's stdout comes out of `juno run` line by line.
+- qemu: `juno exec` (and `juno_cell_exec`) runs a command in the running guest over a virtio-serial port, `juno.exec`, backed by a unix socket in the run directory, so it needs no vsock device and no privilege. The guest init forks an exec agent next to the payload; a command gets the cell's env and cwd, stdin, stdout and stderr as streams and its exit status. Commands run one at a time: concurrent callers wait their turn. A caller that hangs up has its command killed. There is no `exec -t` (tty) and no `--user` yet. The frames are in `src/qexec.h`.
+- qemu: with the default read-only host root, a bind's destination must already exist on the host (the guest cannot create a mount point in a read-only share); a destination under a `tmpfs` is created there.
 - qemu: `net = nat` is user-mode networking on the host; the nat network is not configured inside the guest yet.
 - qemu: the host `/` share for `host-ro` exposes the host's files read-only to the guest; prefer `qemu.image`.
 - qemu: virtiofs needs `virtiofsd` on the host; 9p does not, but is slower. The dry run does not check that any binary, kernel or path exists.
@@ -53,4 +55,4 @@ Sections, each command one argument per line, `\n` escaped: `# prepare` (`qemu-i
 
 ## What a real boot needs (not done)
 
-The vsock exec/tty/log frames of `protocol.md`, the qcow2 flows behind `qemu.image` (overlay creation), kill through QMP, and memory overhead (the boot asks for the spec's `-m` and does not account for qemu's own).
+A tty for exec, the qcow2 flows behind `qemu.image` (overlay creation), kill through QMP, and memory overhead (the boot asks for the spec's `-m` and does not account for qemu's own).

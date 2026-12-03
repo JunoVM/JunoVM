@@ -105,6 +105,9 @@ struct juno_backend {
 };
 
 extern const struct juno_backend juno_ns_backend, juno_qemu_backend;
+/* supervisor.c: the control connection of the exec request this helper serves; -1 elsewhere.
+ * A backend that relays the command itself (qemu) stops when it hangs up. */
+extern int juno_exec_caller_fd;
 int juno_qemu_set_opt(juno_spec *spec, int which, const char *value);
 /* the generated command lines; accels are the -accel options in try order
  * (Linux "kvm","tcg"; Windows "whpx","tcg", src/win/qemu_win.c) */

@@ -4,6 +4,7 @@
  * and boots them behind the experimental guard JUNO_QEMU_BOOT=1. @RUN@ is filled in by the
  * launcher (qemu_start below) with the per-cell run directory. */
 #include "internal.h"
+#include "qexec.h"
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -20,7 +21,11 @@
 #include <unistd.h>
 #ifndef _WIN32		/* the boot path is the Linux host's: MinGW has none of these headers */
 #include <poll.h>
+#include <sys/file.h>
 #include <sys/prctl.h>
+#include <sys/random.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 #endif
 
@@ -385,6 +390,13 @@ int juno_qemu_dry_run(const juno_spec *s, FILE *out, const char *const *accels)
 			out_arg(out, "virtio-9p-%s,fsdev=fs-%s,mount_tag=%s", bus, sh[i].tag, sh[i].tag);
 		}
 	}
+	/* the exec port: commands into the running guest (src/qexec.h) */
+	out_arg(out, "-device");
+	out_arg(out, "virtio-serial-%s", bus);
+	out_arg(out, "-chardev");
+	out_arg(out, "socket,id=exec,path=@RUN@/exec.sock,server=on,wait=off");
+	out_arg(out, "-device");
+	out_arg(out, "virtserialport,chardev=exec,name=" QX_PORT);
 	if (s->net == JUNO_NET_NAT) {
 		char fwd[1024] = "";
 		size_t used = 0;
@@ -452,7 +464,7 @@ static int qemu_probe(char *report, size_t len)
 {
 	snprintf(report, len,
 		"backend: qemu (boots behind JUNO_QEMU_BOOT=1; without it only the command lines are generated)\n"
-		"caveat: qemu's stdout is the serial console: the guest writes there, there is no tty and no exec into a running guest yet\n"
+		"caveat: qemu's stdout is the serial console: the guest writes there; exec runs one command at a time, without a tty\n"
 		"caveat: no seccomp or landlock inside the guest; the VM is the boundary (seccomp = default/off accepted and ignored)\n"
 		"caveat: fd passing is copied as streams; pass_fd is rejected\n"
 		"caveat: host-ro root shares the host / read-only; overlay roots, masks, nesting, user, idmap, keep-cap are rejected\n"
@@ -462,7 +474,7 @@ static int qemu_probe(char *report, size_t len)
 		"caveat: pids and the working environment are enforced by the guest init, timeout and restart by the host\n"
 		"caveat: memory is -m (minimum 64M, default 512M); cpu-weight and nofile are rejected, use qemu.cpus\n"
 		"caveat: disk-max, init-dumpable and parent are rejected (ns-only)\n"
-		"caveat: virtiofs needs virtiofsd on the host; qemu.share = 9p works without it\n");
+		"caveat: virtiofs needs virtiofsd on the host (PATH, /usr/libexec or /usr/lib/qemu); qemu.share = 9p works without it\n");
 	return 0;
 }
 
@@ -784,6 +796,13 @@ static void sup_exec(char *const argv[], pid_t sup)
 	if (prctl(PR_SET_PDEATHSIG, SIGKILL) < 0 || getppid() != sup)
 		_exit(127);
 	execvp(argv[0], argv);
+	if (errno == ENOENT && !strcmp(argv[0], "virtiofsd")) {	/* distributions keep it off PATH */
+		static const char *const where[] = { "/usr/libexec/virtiofsd", "/usr/lib/qemu/virtiofsd" };
+
+		for (size_t i = 0; i < sizeof where / sizeof *where; i++)
+			execv(where[i], argv);
+		errno = ENOENT;
+	}
 	fprintf(stderr, "juno: qemu backend: %s: %s\n", argv[0], strerror(errno));
 	_exit(127);
 }
@@ -1050,6 +1069,246 @@ out:
 	_exit(code);
 }
 
+/* --- exec into the running guest over the juno.exec port (src/qexec.h) --- */
+#define QEMU_EXEC_READY_MS 30000	/* a guest that is still booting */
+
+static int qx_write(int fd, const void *p, size_t n)
+{
+	const char *b = p;
+
+	while (n) {
+		ssize_t w = send(fd, b, n, MSG_NOSIGNAL);
+
+		if (w < 0 && errno == EINTR)
+			continue;
+		if (w <= 0)
+			return -1;
+		b += w;
+		n -= (size_t)w;
+	}
+	return 0;
+}
+
+static int qx_frame(int fd, int type, const void *p, uint32_t n)
+{
+	unsigned char h[QX_HDR];
+
+	h[0] = (unsigned char)type;
+	qx_put32(h + 1, n);
+	if (qx_write(fd, h, sizeof h) < 0)
+		return -1;
+	return n ? qx_write(fd, p, n) : 0;
+}
+
+static int fd_write_all(int fd, const unsigned char *p, size_t n)
+{
+	while (n) {
+		ssize_t w = write(fd, p, n);
+
+		if (w < 0 && errno == EINTR)
+			continue;
+		if (w <= 0)
+			return -1;
+		p += w;
+		n -= (size_t)w;
+	}
+	return 0;
+}
+
+/* One frame from the guest into buf (QX_HDR + QX_MAX bytes); -1 on a timeout or a hangup. */
+static int qx_read(int fd, unsigned char *buf, size_t *have, int *type, uint32_t *n, uint64_t deadline)
+{
+	for (;;) {
+		if (*have >= QX_HDR) {
+			*n = qx_get32(buf + 1);
+			if (*n > QX_MAX)
+				return -1;
+			if (*have >= QX_HDR + *n) {
+				*type = buf[0];
+				return 0;
+			}
+		}
+		if (deadline) {
+			struct pollfd pf = { fd, POLLIN, 0 };
+			uint64_t now = juno_now_ms();
+			int r;
+
+			if (now >= deadline)
+				return -1;
+			r = poll(&pf, 1, (int)(deadline - now));
+			if (r < 0 && errno == EINTR)
+				continue;
+			if (r <= 0)
+				return -1;
+		}
+		ssize_t r = read(fd, buf + *have, QX_HDR + QX_MAX - *have);
+
+		if (r < 0 && errno == EINTR)
+			continue;
+		if (r <= 0)
+			return -1;
+		*have += (size_t)r;
+	}
+}
+
+static void qx_consume(unsigned char *buf, size_t *have, uint32_t n)
+{
+	memmove(buf, buf + QX_HDR + n, *have - QX_HDR - n);
+	*have -= QX_HDR + n;
+}
+
+/* Runs in the supervisor's per-request helper, with the caller's stdio on fds 0..2. */
+static int qemu_exec(juno_cell *cell, char *const argv[], int *status)
+{
+	struct sockaddr_un sa = { .sun_family = AF_UNIX };
+	uint64_t deadline;
+	unsigned char nonce[8], *buf = NULL, *args = NULL;
+	char path[sizeof sa.sun_path + 16];
+	size_t have = 0, alen = 0;
+	int lock = -1, fd = -1, rc = -EIO, type = 0;
+	bool in_open = true;
+	uint32_t n;
+
+	if (!cell->workdir || cell->done) {
+		juno_seterr("qemu backend: the cell is not running");
+		return -ESRCH;
+	}
+	for (char *const *a = argv; *a; a++)
+		alen += strlen(*a) + 1;
+	if (!alen || alen > QX_MAX) {
+		juno_seterr("qemu backend: exec: bad argv");
+		return -EINVAL;
+	}
+	snprintf(path, sizeof path, "%s/exec.lock", cell->workdir);
+	lock = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+	if (lock < 0 || flock(lock, LOCK_EX) < 0) {	/* one command at a time */
+		rc = -errno;
+		juno_seterr("qemu backend: exec lock: %s", strerror(errno));
+		goto out;
+	}
+	deadline = juno_now_ms() + QEMU_EXEC_READY_MS;
+	if ((size_t)snprintf(sa.sun_path, sizeof sa.sun_path, "%s/exec.sock", cell->workdir) >= sizeof sa.sun_path) {
+		rc = -ENAMETOOLONG;
+		juno_seterr("qemu backend: exec socket path too long");
+		goto out;
+	}
+	buf = malloc(QX_HDR + QX_MAX);
+	args = malloc(alen);
+	if (!buf || !args) {
+		rc = -ENOMEM;
+		juno_seterr("qemu backend: out of memory");
+		goto out;
+	}
+	alen = 0;
+	for (char *const *a = argv; *a; a++) {
+		size_t l = strlen(*a) + 1;
+
+		memcpy(args + alen, *a, l);
+		alen += l;
+	}
+	/* qemu listens once it runs; the guest answers once its init is up */
+	for (;;) {
+		fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+		if (fd < 0) {
+			rc = -errno;
+			goto out;
+		}
+		if (connect(fd, (struct sockaddr *)&sa, sizeof sa) == 0)
+			break;
+		close(fd);
+		fd = -1;
+		if (juno_now_ms() >= deadline) {
+			rc = -ETIMEDOUT;
+			juno_seterr("qemu backend: exec: the guest's exec port never opened");
+			goto out;
+		}
+		usleep(20000);
+	}
+	if (getrandom(nonce, sizeof nonce, 0) != sizeof nonce)
+		memset(nonce, 0x5a, sizeof nonce);
+	/* the guest only reads once it is up: repeat the reset until it answers */
+	for (uint64_t next = 0;;) {
+		uint64_t now = juno_now_ms();
+
+		if (now >= deadline) {
+			rc = -ETIMEDOUT;
+			juno_seterr("qemu backend: exec: the guest's exec agent did not answer");
+			goto out;
+		}
+		if (now >= next) {
+			if (qx_frame(fd, QX_RESET, nonce, sizeof nonce) < 0)
+				goto hangup;
+			next = now + 1000;
+		}
+		if (qx_read(fd, buf, &have, &type, &n, next < deadline ? next : deadline) < 0) {
+			if (juno_now_ms() < next)
+				goto hangup;
+			continue;
+		}
+		if (type == QX_RESET_ACK && n == sizeof nonce && !memcmp(buf + QX_HDR, nonce, sizeof nonce)) {
+			qx_consume(buf, &have, n);
+			break;
+		}
+		qx_consume(buf, &have, n);	/* an earlier connection's leftovers */
+	}
+	if (qx_frame(fd, QX_EXEC, args, (uint32_t)alen) < 0)
+		goto hangup;
+	for (;;) {
+		struct pollfd pf[3] = { { fd, POLLIN, 0 }, { in_open ? 0 : -1, POLLIN, 0 },
+			{ juno_exec_caller_fd, POLLRDHUP, 0 } };
+
+		if (have < QX_HDR || have < QX_HDR + qx_get32(buf + 1)) {
+			if (poll(pf, 3, -1) < 0) {
+				if (errno == EINTR)
+					continue;
+				goto hangup;
+			}
+			if (pf[2].revents & (POLLRDHUP | POLLHUP | POLLERR)) {
+				/* the caller is gone: dropping the port makes the guest kill the command */
+				rc = -ECANCELED;
+				juno_seterr("qemu backend: exec: the caller hung up");
+				goto out;
+			}
+			if (pf[1].revents) {
+				unsigned char in[65536];
+				ssize_t r = read(0, in, sizeof in);
+
+				if (r < 0 && errno == EINTR)
+					continue;
+				if (r <= 0) {
+					in_open = false;
+					r = 0;
+				}
+				if (qx_frame(fd, QX_STDIN, in, (uint32_t)r) < 0)
+					goto hangup;
+			}
+			if (!(pf[0].revents & (POLLIN | POLLHUP | POLLERR)))
+				continue;
+		}
+		if (qx_read(fd, buf, &have, &type, &n, 0) < 0)
+			goto hangup;
+		if (type == QX_STDOUT || type == QX_STDERR)
+			fd_write_all(type == QX_STDOUT ? 1 : 2, buf + QX_HDR, n);	/* a gone reader drops output */
+		if (type == QX_EXIT && n == 4) {
+			*status = (int)qx_get32(buf + QX_HDR);
+			rc = 0;
+			goto out;
+		}
+		qx_consume(buf, &have, n);
+	}
+hangup:
+	rc = -EPIPE;
+	juno_seterr("qemu backend: exec: the guest hung up");
+out:
+	if (fd >= 0)
+		close(fd);
+	if (lock >= 0)
+		close(lock);
+	free(buf);
+	free(args);
+	return rc;
+}
+
 /* The cell is alive: the supervisor is the cell's process and qemu is its child. */
 static int qemu_start(const juno_spec *s, juno_cell *c)
 {
@@ -1302,6 +1561,9 @@ const struct juno_backend juno_qemu_backend = {
 	.start = qemu_start,
 	.kill = qemu_kill,
 	.wait = qemu_wait,
+#ifndef _WIN32
+	.exec = qemu_exec,
+#endif
 	.release = qemu_release,
 	.validate = qemu_validate,
 	.dry_run = qemu_dry_run,
