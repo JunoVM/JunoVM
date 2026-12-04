@@ -59,8 +59,10 @@ int juno_start(const juno_spec *spec, juno_cell **out)
 static int start(const juno_spec *spec, const struct juno_backend *backend, juno_cell **out)
 {
 	juno_cell *cell;
-	int rc;
+	int rc = juno_chroot_opts_ns_only(spec);
 
+	if (rc)
+		return rc;
 	if (backend->validate) {
 		rc = backend->validate(spec);
 		if (rc)
@@ -111,7 +113,7 @@ int juno_dry_run(const juno_spec *spec, FILE *out)
 		juno_seterr("backend '%s' has no dry run", spec->backend);
 		return -ENOTSUP;
 	}
-	if (backend->validate && (rc = backend->validate(spec)))
+	if ((rc = juno_chroot_opts_ns_only(spec)) || (backend->validate && (rc = backend->validate(spec))))
 		return rc;
 	return backend->dry_run(spec, out);
 }

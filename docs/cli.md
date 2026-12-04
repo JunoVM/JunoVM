@@ -87,6 +87,8 @@ Options take their value as the next argument or as `--opt=value`. Later options
 | `--apparmor-opt PROFILE` | The same switch, skipped when AppArmor or the profile is absent. The `agent` preset sets `juno-cell`. | none |
 | `--keep-cap CAP` | Keep a capability (name like `sys_admin`, or number). Repeatable. `sys_admin` prints a warning: it lets the cell remount `--bind-ro` mounts read-write. `net_admin` is refused with `net = nat`. | none kept |
 | `--landlock-ro PATH` / `--landlock-rw PATH` | Landlock rule (read-only / read-write below PATH). Once any rule exists everything else is denied. | none |
+| `--mount allow\|deny`, `--userspec USER[:GROUP]`, `--groups G1,G2`, `--host-ns pid\|net\|ipc\|uts`, `--proc fresh\|host\|none`, `--sys none\|host`, `--dev cell\|host\|none`, `--pristine-root yes\|no`, `--ctty new\|keep` | Chroot options for `dir:`/`overlay` roots, ns backend only (spec.md "Chroot options"). `--host-ns` is repeatable. | see spec.md |
+| `--isolate` | Undo every `host-ns` (spec key `isolate = yes`). | off |
 | `--init tiny\|none` | `tiny` reaps and forwards signals; `none` execs the payload as pid 1. | `tiny` |
 | `--nesting` | Allow the payload to start cells (user namespaces, setfcap kept, delegated cgroup if available). | off |
 | `--init-dumpable yes\|no` | `no` makes pid 1 non-dumpable so the payload cannot ptrace it or read its `/proc` entries. The `agent` preset sets `no`. | `yes` |

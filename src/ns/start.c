@@ -49,6 +49,10 @@ static unsigned long long cell_ns_flags(const juno_spec *spec)
 
 	if (spec->compat_pids)
 		flags &= ~CLONE_NEWPID;
+	if (spec->host_ipc)
+		flags &= ~CLONE_NEWIPC;
+	if (spec->host_uts)
+		flags &= ~CLONE_NEWUTS;
 	return flags;
 }
 
@@ -75,13 +79,15 @@ static void child_main(struct ns_ctx *ctx)
 
 	ctx->cg = sync == SYNC_CGROUP ? 1 : sync == SYNC_CGROUP_DELEGATED ? 2 : 0;
 	ctx->master = ctx->slave = -1;
-	setsid();	/* the cell must not share the launcher's controlling terminal */
+	/* the cell must not share the launcher's controlling terminal, unless ctty = keep asks */
+	if (!spec->ctty_keep || !isatty(spec->stdio[0] >= 0 ? spec->stdio[0] : 0))
+		setsid();
 
 	if (ns_fds_prepare(ctx) < 0)
 		ns_die(ctx, "fd setup");
 	if (unshare(CLONE_NEWCGROUP) < 0)
 		ns_die(ctx, "unshare cgroup namespace");
-	if (sethostname(ctx->hostname, strlen(ctx->hostname)) < 0)
+	if (!spec->host_uts && sethostname(ctx->hostname, strlen(ctx->hostname)) < 0)
 		ns_die(ctx, "set hostname");
 	if (mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL) < 0)
 		ns_die(ctx, "make mounts private");
@@ -291,7 +297,41 @@ static int validate_spec(const juno_spec *spec)
 			    spec->uid, spec->gid);
 		return -EINVAL;
 	}
-	if (spec->user_set && (spec->uid || spec->gid) && (spec->keepcaps || spec->nesting)) {
+	if (spec->userspec[0] && spec->user_set) {
+		juno_seterr("userspec and user exclude each other");
+		return -EINVAL;
+	}
+	if (spec->mount_ok && spec->seccomp == JUNO_SECCOMP_STRICT) {
+		juno_seterr("mount = allow cannot be combined with seccomp = strict");
+		return -EINVAL;
+	}
+	if (spec->proc_mode == JUNO_FS_HOST && !spec->compat_pids) {
+		juno_seterr("proc = host needs the host pid namespace (host-ns = pid)");
+		return -EINVAL;
+	}
+	if (spec->proc_mode == JUNO_FS_FRESH && spec->compat_pids) {
+		juno_seterr("proc = fresh needs the cell's own pid namespace");
+		return -EINVAL;
+	}
+	if (spec->pristine_root && spec->root_kind != JUNO_ROOT_HOST_RO) {
+		/* each of these writes into the root's /run or /etc */
+		for (int i = 0; i < spec->nmounts; i++) {
+			if (spec->mounts[i].kind == JUNO_MOUNT_MASK) {
+				juno_seterr("pristine-root cannot be combined with mask");
+				return -EINVAL;
+			}
+		}
+		if (spec->net == JUNO_NET_NAT || (spec->policy && spec->nesting)) {
+			juno_seterr("pristine-root cannot be combined with %s",
+				    spec->net == JUNO_NET_NAT ? "net = nat" : "nesting under a policy");
+			return -EINVAL;
+		}
+	}
+	if ((spec->host_ipc || spec->host_uts) && spec->net == JUNO_NET_SHARED) {
+		juno_seterr("host-ns cannot be combined with a shared network");
+		return -EINVAL;
+	}
+	if (spec->user_set && (spec->uid || spec->gid) && (spec->keepcaps || spec->nesting || spec->mount_ok)) {
 		/* sh --chroot --as-root is user 0 with kept capabilities: that stays allowed */
 		juno_seterr("a cell with a user cannot keep capabilities or allow nesting");
 		return -EINVAL;
@@ -584,7 +624,7 @@ static int ns_start(const juno_spec *spec, juno_cell *cell)
 			goto out;
 		ns_net_register_path(spec->netname, ctx.netreg, sizeof ctx.netreg);
 	}
-	if ((spec->init == JUNO_INIT_TINY || spec->nesting) &&
+	if ((spec->init == JUNO_INIT_TINY || spec->nesting) && !spec->pristine_root &&
 	    ns_init_find(ctx.initpath, sizeof ctx.initpath) < 0) {
 		juno_seterr("the cell init binary juno-init was not found (looked at $JUNO_INIT, %s and "
 			"libexec/juno); install it or set JUNO_INIT", "the binary directory");
@@ -592,6 +632,19 @@ static int ns_start(const juno_spec *spec, juno_cell *cell)
 		goto out;
 	}
 
+	rc = juno_resolve_runas(spec, &ctx.runas);
+	if (rc)
+		goto out;
+	if ((ctx.runas.uid || ctx.runas.gid || ctx.runas.groups_set) && !spec->idmap_full) {
+		juno_seterr("userspec %s and groups need idmap = full", spec->userspec);
+		rc = -EINVAL;
+		goto out;
+	}
+	if ((ctx.runas.uid || ctx.runas.gid) && (spec->keepcaps || spec->nesting || spec->mount_ok)) {
+		juno_seterr("a cell with a userspec cannot keep capabilities, mount or allow nesting");
+		rc = -EINVAL;
+		goto out;
+	}
 	fill_cell_text(&ctx, spec);
 
 	snprintf(stage, sizeof stage, "%s/juno-XXXXXX", tmpdir && *tmpdir == '/' ? tmpdir : "/tmp");

@@ -25,7 +25,7 @@ struct juno_policy {
 	char **nets; int nnets;
 	bool has_mem, has_pids, has_cells;
 	uint64_t mem, pids, cells;
-	bool nesting, exec_ok;
+	bool nesting, exec_ok, mount;
 };
 
 static void free_strv(char **v)
@@ -97,7 +97,7 @@ struct juno_policy *juno_policy_dup(const struct juno_policy *p)
 		return NULL;
 	c->has_mem = p->has_mem; c->has_pids = p->has_pids; c->has_cells = p->has_cells;
 	c->mem = p->mem; c->pids = p->pids; c->cells = p->cells;
-	c->nesting = p->nesting; c->exec_ok = p->exec_ok;
+	c->nesting = p->nesting; c->exec_ok = p->exec_ok; c->mount = p->mount;
 	c->require_apparmor = p->require_apparmor ? strdup(p->require_apparmor) : NULL;
 	if (p->require_apparmor && !c->require_apparmor) {
 		juno_policy_free(c);
@@ -287,6 +287,8 @@ static int policy_kv(void *ud, const char *key, const char *value)
 	}
 	if (!strcmp(key, "nesting"))
 		return onoff(value, "allow", "deny", &p->nesting);
+	if (!strcmp(key, "mount"))
+		return onoff(value, "allow", "deny", &p->mount);
 	if (!strcmp(key, "exec"))
 		return onoff(value, "allow", "deny", &p->exec_ok);
 	if (!strcmp(key, "writable-root"))
@@ -375,6 +377,8 @@ void juno_policy_write(const struct juno_policy *p, FILE *f)
 	if (p->has_cells)
 		fprintf(f, "max-cells = %llu\n", (unsigned long long)p->cells);
 	fprintf(f, "nesting = %s\nexec = %s\n", p->nesting ? "allow" : "deny", p->exec_ok ? "allow" : "deny");
+	if (p->mount)
+		fputs("mount = allow\n", f);
 }
 
 static int text_of(const struct juno_policy *p, char **text)
@@ -503,6 +507,7 @@ int juno_policy_tighten(struct juno_policy **dst, const struct juno_policy *src)
 	LOWER(cells, has_cells);
 #undef LOWER
 	d->nesting = d->nesting && src->nesting;
+	d->mount = d->mount && src->mount;
 	d->exec_ok = d->exec_ok && src->exec_ok;
 	return 0;
 }
@@ -929,6 +934,11 @@ int juno_policy_verify(const juno_spec *s, const char *name, juno_spec *canon, c
 		rc = deny(key, klen, "allow-net", "net mode '%s' is not allowed", net);
 	if (!rc && s->nesting && !p->nesting)
 		rc = deny(key, klen, "nesting", "nesting is not allowed");
+	/* 21 is CAP_SYS_ADMIN: keeping it is mounting inside too */
+	if (!rc && (s->mount_ok || (s->keepcaps >> 21 & 1)) && !p->mount)
+		rc = deny(key, klen, "mount", "mounting inside the cell is not allowed");
+	if (!rc && s->dev_mode == JUNO_FS_HOST && !device_allowed(p, "/dev"))
+		rc = deny(key, klen, "allow-device", "dev = host needs allow-device = /dev");
 	if (!rc && p->has_mem && (!s->limit_set[JUNO_LIMIT_MEMORY] || s->limit[JUNO_LIMIT_MEMORY] > p->mem)) {
 		rc = s->limit_set[JUNO_LIMIT_MEMORY] ?
 			deny(key, klen, "max-mem", "mem %llu exceeds %llu", (unsigned long long)s->limit[JUNO_LIMIT_MEMORY],

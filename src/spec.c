@@ -287,7 +287,7 @@ void juno_spec_clear_limits(juno_spec *spec)
 
 int juno_spec_set_seccomp(juno_spec *spec, int profile)
 {
-	if (profile < JUNO_SECCOMP_DEFAULT || profile > JUNO_SECCOMP_FILE)
+	if (profile < JUNO_SECCOMP_DEFAULT || profile > JUNO_SECCOMP_ABI)
 		return -EINVAL;
 	spec->seccomp = profile;
 	return 0;

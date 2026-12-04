@@ -24,6 +24,7 @@
 #define FALLBACK_CLOSE_LIMIT 65536
 /* an inner cell maps its root, which the kernel allows only with CAP_SETFCAP in the parent */
 #define NESTING_CAPS (1ull << CAP_SETFCAP)
+#define MOUNT_CAPS (1ull << CAP_SYS_ADMIN | 1ull << CAP_SYS_CHROOT)
 
 static int keep_fds[MAX_KEEP_FDS];
 static int keep_count;
@@ -251,6 +252,22 @@ static void switch_user(struct ns_ctx *ctx, const juno_spec *spec)
 		ns_die(ctx, "setuid %u", (unsigned)spec->uid);
 }
 
+/* userspec and groups: supplementary groups first, while still root */
+static void switch_runas(struct ns_ctx *ctx, const juno_spec *spec)
+{
+	const struct juno_runas *r = &ctx->runas;
+
+	if ((r->uid || r->gid) && drop_bounding_and_ambient(0) < 0)
+		ns_die(ctx, "drop capabilities");
+	if (r->groups_set ? setgroups(r->ngroups, (const gid_t *)r->groups) < 0 :
+	    spec->idmap_full && (r->uid || r->gid) && setgroups(0, NULL) < 0)
+		ns_die(ctx, "setgroups");
+	if (r->gid && setresgid(r->gid, r->gid, r->gid) < 0)
+		ns_die(ctx, "setgid %u", (unsigned)r->gid);
+	if (r->uid && setresuid(r->uid, r->uid, r->uid) < 0)
+		ns_die(ctx, "setuid %u", (unsigned)r->uid);
+}
+
 int ns_harden(struct ns_ctx *ctx)
 {
 	const juno_spec *spec = ctx->spec;
@@ -278,10 +295,12 @@ int ns_harden(struct ns_ctx *ctx)
 		ns_die(ctx, "landlock%s%s", landlock_why[0] ? " " : "", landlock_why);
 	}
 
-	if (spec->user_set && (spec->uid || spec->gid))
+	if (ctx->runas.set)
+		switch_runas(ctx, spec);
+	else if (spec->user_set && (spec->uid || spec->gid))
 		switch_user(ctx, spec);
 
-	if (drop_caps(spec->keepcaps | (spec->nesting ? NESTING_CAPS : 0)) < 0)
+	if (drop_caps(spec->keepcaps | (spec->nesting ? NESTING_CAPS : 0) | (spec->mount_ok ? MOUNT_CAPS : 0)) < 0)
 		ns_die(ctx, "drop capabilities");
 
 	rc = ns_seccomp_apply(ctx);

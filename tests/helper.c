@@ -11,6 +11,7 @@
 #include <string.h>
 #include <arpa/inet.h>
 #include <netinet/in.h>
+#include <sys/ioctl.h>
 #include <sys/mount.h>
 #include <sys/ptrace.h>
 #include <sys/resource.h>
@@ -482,6 +483,8 @@ int main(int argc, char **argv)
 		errno = 0;
 		return report(what, syscall(nr, 0, 0, 0, 0, 0, 0) < 0 ? -1 : 0);
 	}
+	if (!strcmp(argv[1], "tiocsti"))
+		return report("tiocsti", ioctl(0, TIOCSTI, "x"));
 	if (!strcmp(argv[1], "keyctl"))
 		return report("keyctl", syscall(SYS_keyctl, 0 /* GET_KEYRING_ID */, -3, 0) >= 0 ||
 			(errno != EPERM && errno != ENOSYS) ? 0 : -1);

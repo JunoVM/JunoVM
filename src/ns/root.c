@@ -468,6 +468,17 @@ static void mount_user_mounts(struct ns_ctx *ctx, int root_fd)
 		}
 		if (stat(src, &st) < 0)
 			STEP("mount bind: source %s", mnt->src);
+		if (ctx->spec->pristine_root && ctx->spec->root_kind != JUNO_ROOT_HOST_RO) {
+			int is_dir = 0, fd = lookup_in(root_fd, mnt->dst, &is_dir);
+
+			if (fd < 0)
+				STEP("no %s in the root to bind %s on", mnt->dst, mnt->src);
+			close(fd);
+			if (is_dir != !!S_ISDIR(st.st_mode)) {
+				errno = ENOTDIR;
+				STEP("bind %s on %s: they are of different types", mnt->src, mnt->dst);
+			}
+		}
 		if (ns_mount_at_attrs(root_fd, src, mnt->dst, NULL, MS_BIND | MS_REC, NULL,
 				!S_ISDIR(st.st_mode), readonly, ctx->dev_ok[i] ? 0 : MOUNT_ATTR_NODEV) < 0)
 			STEP("mount bind %s -> %s", mnt->src, mnt->dst);
@@ -595,11 +606,29 @@ static int mountpoint_ready(int root_fd, const char *rel, int is_file)
 	return 1;
 }
 
+/* pristine-root: only an existing directory is a mountpoint, nothing is created */
+static int ready(int root_fd, const char *rel, int pristine)
+{
+	int is_dir = 0, fd;
+
+	if (!pristine)
+		return mountpoint_ready(root_fd, rel, 0);
+	fd = lookup_in(root_fd, rel, &is_dir);
+	if (fd < 0)
+		return 0;
+	close(fd);
+	return is_dir;
+}
+
 int ns_build_root(struct ns_ctx *ctx)
 {
 	const juno_spec *spec = ctx->spec;
 	int root_fd, run_fd = -1, empty_fd = -1;
 	char srcbuf[64];
+	int pristine = spec->pristine_root && spec->root_kind != JUNO_ROOT_HOST_RO;
+	int proc = spec->proc_mode ? spec->proc_mode : spec->compat_pids ? JUNO_FS_HOST : JUNO_FS_FRESH;
+	int sys = spec->sys_mode ? spec->sys_mode : spec->compat_pids ? JUNO_FS_HOST : JUNO_FS_NONE;
+	int dev = spec->dev_mode ? spec->dev_mode : JUNO_FS_FRESH;
 
 	switch (spec->root_kind) {
 	case JUNO_ROOT_HOST_RO:
@@ -629,30 +658,32 @@ int ns_build_root(struct ns_ctx *ctx)
 	if (root_fd < 0)
 		STEP("open new root");
 
-	if (spec->compat_pids) {
-		/* --compat: the host's own view, read-only. The pid namespace is shared, so the
-		 * cell's user namespace does not own it and a fresh procfs could not be mounted
-		 * here anyway; the binds create the mountpoints in a rootfs that allows it. */
-		if (mountpoint_ready(root_fd, "/proc", 0) &&
-		    ns_mount_at(root_fd, "/proc", "/proc", NULL, MS_BIND | MS_REC, NULL, 0, 1) < 0 &&
-		    errno != ENOENT)
-			STEP("bind the host /proc");
-		if (mountpoint_ready(root_fd, "/sys", 0) &&
-		    ns_mount_at(root_fd, "/sys", "/sys", NULL, MS_BIND | MS_REC, NULL, 0, 1) < 0 &&
-		    errno != ENOENT)
-			STEP("bind the host /sys");
-	} else if (mountpoint_ready(root_fd, "/proc", 0) &&
+	/* --compat: the host's own view, read-only. The pid namespace is shared, so the
+	 * cell's user namespace does not own it and a fresh procfs could not be mounted
+	 * here anyway; the binds create the mountpoints in a rootfs that allows it. */
+	if (proc == JUNO_FS_HOST && ready(root_fd, "/proc", pristine) &&
+	    ns_mount_at(root_fd, "/proc", "/proc", NULL, MS_BIND | MS_REC, NULL, 0, 1) < 0 && errno != ENOENT)
+		STEP("bind the host /proc");
+	if (sys == JUNO_FS_HOST && ready(root_fd, "/sys", pristine) &&
+	    ns_mount_at(root_fd, "/sys", "/sys", NULL, MS_BIND | MS_REC, NULL, 0, 1) < 0 && errno != ENOENT)
+		STEP("bind the host /sys");
+	if (proc == JUNO_FS_FRESH && ready(root_fd, "/proc", pristine) &&
 	    ns_mount_at(root_fd, "proc", "/proc", "proc", MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL, 0, 0) < 0)
 		STEP("mount /proc");
-	if (mountpoint_ready(root_fd, "/dev", 0) && ns_mount_dev(root_fd, ctx->shmopt) < 0)
+	if (dev == JUNO_FS_FRESH && ready(root_fd, "/dev", pristine) && ns_mount_dev(root_fd, ctx->shmopt) < 0)
 		STEP("setup /dev");
-	if (mountpoint_ready(root_fd, "/tmp", 0) &&
+	if (dev == JUNO_FS_HOST && ready(root_fd, "/dev", pristine) &&
+	    ns_mount_at(root_fd, "/dev", "/dev", NULL, MS_BIND | MS_REC, NULL, 0, 0) < 0)
+		STEP("bind the host /dev");
+	if (!pristine && mountpoint_ready(root_fd, "/tmp", 0) &&
 	    ns_mount_at(root_fd, "tmpfs", "/tmp", "tmpfs", MS_NOSUID | MS_NODEV, ctx->tmpopt, 0, 0) < 0)
 		STEP("mount /tmp");
-	if (mountpoint_ready(root_fd, "/run", 0) &&
+	if (!pristine && mountpoint_ready(root_fd, "/run", 0) &&
 	    ns_mount_at(root_fd, "tmpfs", "/run", "tmpfs", MS_NOSUID | MS_NODEV, ctx->runopt, 0, 0) < 0)
 		STEP("mount /run");
-	if (spec->init == JUNO_INIT_TINY || spec->nesting) {
+	if (pristine) {
+		ctx->no_init = 1;	/* nothing is bound into the root: the payload runs directly */
+	} else if (spec->init == JUNO_INIT_TINY || spec->nesting) {
 		if (!mountpoint_ready(root_fd, NS_INIT_IN_CELL, 1))
 			ctx->no_init = 1;	/* nothing in the rootfs will hold the cell init:
 						 * the payload runs directly, like --init none */

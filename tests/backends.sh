@@ -52,7 +52,16 @@ mask-opt|/etc|mask
 snapshot-include|/x|snapshot-include
 disk-max|1M|disk-max
 init-dumpable|no|init-dumpable
-parent|x|parent'
+parent|x|parent
+mount|allow|mount
+userspec|0:0|userspec
+groups|0|groups
+host-ns|ipc|host-ns
+proc|none|proc
+sys|host|sys
+dev|none|dev
+pristine-root|yes|pristine-root
+ctty|keep|ctty'
 
 sed -n 's/^| `\([a-z0-9.-]*\)` | [a-z]* | refused | .*/\1/p' <(sed -n '/^## Backends/,/^## AppArmor/p' "$DOC") | while read -r key; do
 	line=$(printf '%s\n' "$VALUES" | grep "^$key|")

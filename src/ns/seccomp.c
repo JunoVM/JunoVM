@@ -1609,6 +1609,108 @@ int ns_seccomp_build(int profile, int nesting, int compat32, struct sock_filter 
 			       profile == JUNO_SECCOMP_LEARN, 0, NULL, 0, NULL, 0, out, out_count);
 }
 
+/* --- denylist and abi profiles: EPERM for a short list, everything else allowed --- */
+#ifndef TIOCSTI
+#define TIOCSTI 0x5412
+#endif
+#ifndef TIOCLINUX
+#define TIOCLINUX 0x541C
+#endif
+#define DENY_STMT(code, k) ((struct sock_filter)BPF_STMT((code), (k)))
+#define DENY_JEQ(k) ((struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (k), 0, 0))
+
+static const long deny_extra[] = {
+#ifdef __NR_process_vm_readv
+	N(__NR_process_vm_readv), N(__NR_process_vm_writev),
+#endif
+};
+
+static void deny_patch(struct sock_filter *f, unsigned at, unsigned target, int on_true)
+{
+	if (on_true)
+		f[at].jt = (unsigned char)(target - at - 1);
+	else
+		f[at].jf = (unsigned char)(target - at - 1);
+}
+
+/* one ABI: [x32 kill] [list -> EPERM] [ioctl TIOCSTI/TIOCLINUX -> EPERM] allow; EPERM; [kill] */
+static unsigned deny_block(struct sock_filter *f, unsigned n, const long *a, size_t na, const long *b,
+	size_t nb, long ioctl_nr, int filter, int x32)
+{
+	unsigned first, ioctl_at = 0, allow, deny, x32_at = 0, list_end;
+
+	f[n++] = DENY_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr));
+	if (x32) {
+		x32_at = n;
+		f[n++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JGE | BPF_K, X32_SYSCALL_BIT, 0, 0);
+	}
+	first = n;
+	for (size_t i = 0; filter && i < na + nb; i++)
+		f[n++] = DENY_JEQ((unsigned)(i < na ? a[i] : b[i - na]));
+	list_end = n;
+	if (filter) {
+		ioctl_at = n;
+		f[n++] = DENY_JEQ((unsigned)ioctl_nr);
+		f[n++] = DENY_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[1]));
+		f[n++] = DENY_JEQ(TIOCSTI);
+		f[n++] = DENY_JEQ(TIOCLINUX);
+	}
+	allow = n;
+	f[n++] = DENY_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW);
+	deny = n;
+	f[n++] = DENY_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EPERM);
+	if (x32) {
+		deny_patch(f, x32_at, n, 1);
+		f[n++] = DENY_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS);
+	}
+	for (unsigned i = first; i < list_end; i++)
+		deny_patch(f, i, deny, 1);
+	if (filter) {
+		deny_patch(f, ioctl_at, allow, 0);
+		deny_patch(f, ioctl_at + 2, deny, 1);
+		deny_patch(f, ioctl_at + 3, deny, 1);
+	}
+	return n;
+}
+
+int ns_seccomp_build_deny(int filter, int compat32, struct sock_filter *f, int *count)
+{
+	unsigned n = 0, native_at, i386_at = 0, native;
+	size_t nd = sizeof deny_default / sizeof *deny_default, ne = sizeof deny_extra / sizeof *deny_extra;
+
+	if (2 * (nd + ne + 16) + 8 > NS_SECCOMP_MAXINS)
+		return -E2BIG;
+#ifndef __x86_64__
+	if (compat32)
+		return -ENOTSUP;
+#endif
+	f[n++] = DENY_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, arch));
+	native_at = n;
+	f[n++] = DENY_JEQ(JUNO_AUDIT_ARCH);
+	if (compat32) {
+		i386_at = n;
+		f[n++] = DENY_JEQ(AUDIT_ARCH_I386);
+	}
+	f[n++] = DENY_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS);	/* foreign ABI */
+	native = n;
+	deny_patch(f, native_at, native, 1);
+#ifdef __x86_64__
+	n = deny_block(f, n, deny_default, nd, deny_extra, ne, __NR_ioctl, filter, 1);
+	if (compat32) {
+		static const long extra32[] = { 347, 348 };	/* process_vm_readv/writev */
+
+		deny_patch(f, i386_at, n, 1);
+		n = deny_block(f, n, deny_default_i386, sizeof deny_default_i386 / sizeof *deny_default_i386,
+			       extra32, 2, 54, filter, 0);
+	}
+#else
+	(void)i386_at;
+	n = deny_block(f, n, deny_default, nd, deny_extra, ne, __NR_ioctl, filter, 0);
+#endif
+	*count = (int)n;
+	return 0;
+}
+
 int ns_seccomp_apply(struct ns_ctx *c)
 {
 	const juno_spec *s = c->spec;
@@ -1619,7 +1721,10 @@ int ns_seccomp_apply(struct ns_ctx *c)
 	if (s->seccomp == JUNO_SECCOMP_OFF)
 		return 0;
 
-	mount_cap = !!(s->keepcaps & (1ULL << CAP_SYS_ADMIN));
+	mount_cap = !!(s->keepcaps & (1ULL << CAP_SYS_ADMIN)) || s->mount_ok;
+	if (s->seccomp == JUNO_SECCOMP_DENYLIST || s->seccomp == JUNO_SECCOMP_ABI)
+		err = ns_seccomp_build_deny(s->seccomp == JUNO_SECCOMP_DENYLIST, s->compat32, insns, &count);
+	else
 	if (s->seccomp == JUNO_SECCOMP_FILE)
 		err = ns_seccomp_build_file(s->seccomp_nrs, s->seccomp_nn, s->seccomp_nrs32,
 					    s->seccomp_nn32, s->nesting, s->compat32, insns, &count);

@@ -68,7 +68,22 @@ struct juno_spec {
 	bool delegate;			/* the cell gets a sub-broker at /run/juno.sock (delegate.c) */
 	uint64_t deleg_cells, deleg_mem, deleg_pids, deleg_disk;	/* quotas over all live descendants, 0 = none */
 	char *parent;			/* host name of the delegating cell that started this one */
+	/* chroot options (spec.md "Chroot options"); fixed buffers so a copy needs no care */
+	bool mount_ok;			/* mount = allow */
+	bool host_ipc, host_uts;	/* host-ns = ipc / uts */
+	bool pristine_root, ctty_keep;
+	int proc_mode, sys_mode, dev_mode;	/* JUNO_FS_*; 0 = the default */
+	char userspec[256];		/* "" = unset */
+	char groups[1024];		/* "" = unset */
 };
+
+enum { JUNO_FS_DEFAULT = 0, JUNO_FS_FRESH, JUNO_FS_HOST, JUNO_FS_NONE };
+/* ns: userspec/groups resolved in the root's /etc; 0 or -errno with juno_seterr */
+#define JUNO_MAX_GROUPS 64
+struct juno_runas { bool set; int uid, gid, ngroups; bool groups_set; unsigned groups[JUNO_MAX_GROUPS]; };
+int juno_resolve_runas(const juno_spec *s, struct juno_runas *out);
+/* 0, or -EINVAL with juno_seterr when a chroot key is set on a backend other than ns */
+int juno_chroot_opts_ns_only(const juno_spec *s);
 
 struct juno_backend;
 struct juno_cell {

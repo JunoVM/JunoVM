@@ -37,6 +37,7 @@ struct ns_ctx {
 	char **pin_mnt;			/* per mount: checked canonical path of a rw source, NULL none */
 	unsigned char *dev_ok;		/* per mount: may keep device nodes */
 	char *pin_root;			/* checked dir root / overlay upper path */
+	struct juno_runas runas;	/* userspec and groups, resolved */
 };
 
 #include <sys/syscall.h>
@@ -127,6 +128,8 @@ int ns_seccomp_build_file(const long *nrs, int nn, const long *nrs32, int nn32, 
 	int compat32, struct sock_filter *out, int *n);
 int ns_seccomp_parse(const char *path, long **nrs, int *nn, long **nrs32, int *nn32,
 	char *why, size_t wlen);
+/* seccomp = denylist (filter) or abi: EPERM list plus the tty ioctls, else only the ABI check */
+int ns_seccomp_build_deny(int filter, int compat32, struct sock_filter *out, int *n);
 int ns_seccomp_apply(struct ns_ctx *c);
 /* answer one queued notification with CONTINUE; 0 done, -1 none or torn down */
 int ns_seccomp_answer(int listener);

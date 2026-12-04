@@ -66,11 +66,22 @@ Which keys each backend accepts. `refused` stops a start with an error naming th
 | `qemu.image` | no | yes | cannot combine with `root = dir:PATH` |
 | `qemu.share` | no | yes | `virtiofs` or `9p` |
 | `qemu.cpus` | no | yes |  |
+| `qemu.image-cache` | no | yes | `on` or `off` (backends.md) |
 | `root` | yes | caveat | `host-ro` and `dir:PATH` map; `overlay` and `image:NAME` are refused (use `dir:PATH` or `qemu.image`); path may not contain a comma or newline |
 | `layer` | yes | refused | `root = overlay` is ns-only |
 | `bind` | yes | yes | shared into the guest; source may not contain a comma or newline |
 | `bind-ro` | yes | yes | as `bind`, read-only |
 | `bind-cow` | yes | refused | ns-only |
+| `mount` | yes | refused | ns-only (chroot options) |
+| `userspec` | yes | refused | ns-only (chroot options) |
+| `groups` | yes | refused | ns-only (chroot options) |
+| `host-ns` | yes | refused | `ipc` and `uts` are ns-only; `pid` and `net` follow `compat-pids` and `net = host` |
+| `isolate` | yes | n/a | an action on `host-ns`, never saved |
+| `proc` | yes | refused | ns-only (chroot options) |
+| `sys` | yes | refused | ns-only (chroot options) |
+| `dev` | yes | refused | ns-only (chroot options) |
+| `pristine-root` | yes | refused | ns-only (chroot options) |
+| `ctty` | yes | refused | ns-only (chroot options) |
 | `tmpfs` | yes | yes | mounted by the guest init |
 | `net` | yes | caveat | `none` and `nat` map (user-mode); `host`, `shared` and `nat:lan`/`nat:host` are refused |
 | `egress-deny` | yes | refused | ns-only (pasta rules) |
@@ -193,6 +204,26 @@ argv = hostname
 $ juno run --spec a.spec
 specdemo
 ```
+
+## Chroot options
+Keys that let a `dir:` or `overlay` root behave like chroot(8) (chnonroot is built on them). All are ns-only; `qemu` refuses them.
+
+| Key | Value | Default | Effect |
+|---|---|---|---|
+| `mount` | `allow`, `deny` | `deny` | `allow`: the payload keeps `CAP_SYS_ADMIN` and `CAP_SYS_CHROOT` in its user namespace and the filter passes the mount family, `pivot_root` and `chroot`. Refused with a non-root `user`/`userspec`, under `seccomp = strict`, and under a policy without `mount = allow` (which also gates `keep-cap sys_admin`) |
+| `userspec` | `USER[:GROUP]` or `:GROUP` | unset | run as USER and GROUP, names looked up in the root's `/etc/passwd` and `/etc/group` (numbers as they are); an absent side stays 0. Needs a `dir`/`overlay` root; ids other than 0 need `idmap = full`. Without `groups` and with `idmap = full` the supplementary groups are GROUP (or USER's primary group) plus every `/etc/group` line listing USER. Excludes `user` |
+| `groups` | `G1,G2,...` | unset | supplementary groups, resolved like `userspec`; needs `idmap = full` |
+| `host-ns` | `pid`, `net`, `ipc`, `uts` | none | share that host namespace: `pid` is `compat-pids = yes`, `net` is `net = host`; `uts` also keeps the host's hostname. Repeatable |
+| `isolate` | `yes` | | undoes every `host-ns` (pid, ipc, uts own; `net = host` becomes `none`). An action, never saved |
+| `proc` | `fresh`, `host`, `none` | `fresh` (`host` with a host pid namespace) | `host` binds the host `/proc` read-only and needs `host-ns = pid` |
+| `sys` | `none`, `host` | `none` (`host` with a host pid namespace) | `host` binds the host `/sys` read-only |
+| `dev` | `cell`, `host`, `none` | `cell` | `host` binds the host `/dev` (device nodes kept); under a policy it needs `allow-device = /dev` |
+| `pristine-root` | `yes`, `no` | `no` | the root is not written to: no tmpfs on `/tmp` and `/run` (the root's own stay), no mountpoint is created (a missing `/proc`, `/sys` or `/dev` is skipped, a missing bind target or one of another type fails), no cell init is bound (the payload runs as with `init = none`) |
+| `ctty` | `new`, `keep` | `new` | `keep`: when stdin is a terminal the payload stays in the caller's session, so it keeps the controlling terminal and job control (`TIOCSTI` is blocked by `default`, `denylist` and `strict`) |
+
+`seccomp` gains two profiles for this use: `denylist` answers `EPERM` to the deny list above plus `process_vm_*`, and to the `TIOCSTI`/`TIOCLINUX` ioctls, and allows everything else (nested containers keep working); `abi` filters nothing but the architecture: a foreign ABI is killed, and with `compat32 = no` so is i386. Both kill x32.
+
+`juno run --isolate` is `isolate = yes`. A chroot(8)-like cell: `root = dir:DIR`, `init = none`, `net = host`, `host-ns = ipc`, `host-ns = uts`, `pristine-root = yes`, `seccomp = denylist`, `compat32 = yes`, `idmap = full`, `mount = allow`, `nesting = allow`.
 
 ## Seccomp allowlist
 Every profile is an allowlist: only syscalls on an explicit list run, everything else is answered `ENOSYS` so libc falls back. The list is modelled on the container-runtime default profile categories (file, process, memory, signal, time, socket, poll/epoll, futex), plus SysV IPC (`shm*`, `sem*`, `msg*`), which is safe because every cell has its own IPC namespace. Never on it: kexec, module loading, bpf, perf_event_open, keyring calls, userfaultfd, open_by_handle_at, swap, reboot, clock setting, iopl/ioperm, acct, quotactl, io_uring, ptrace, process_vm_*. The mount family (`mount`, `umount2`, the new mount API), `pivot_root`, `chroot`, `setns`, `sethostname` and `setdomainname` are answered `EPERM`, as for a process without `CAP_SYS_ADMIN`, and allowed with `nesting` so an inner start can set up its cell; `seccomp` itself is allowed, since a filter can only narrow. The options shape the filter: `personality` only 0 and 0xffffffff; `clone`/`unshare` with `CLONE_NEWUSER` refused and `clone3` answered `ENOSYS` unless `nesting`; with `compat32` the i386 path carries its own list and the same checks (it includes what 32-bit glibc needs: `set_thread_area`, the old `sigreturn`, the `ipc` multiplexer and the `*_time64` calls); a foreign architecture and x32 are killed. `strict` also refuses `unshare` and `clone` with any `CLONE_NEW*` flag. `qemu` accepts `default` and `off` and refuses the rest (the VM is the boundary).

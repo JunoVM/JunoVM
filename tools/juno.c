@@ -160,6 +160,8 @@ static int usage(void)
 	      "  --pids N  --nofile N  --cpu-weight N  --timeout SECONDS  --seccomp default|strict|off|allowlist|learn|file:PATH\n"
 	      "  --keep-cap CAP  --landlock-ro PATH  --landlock-rw PATH  --init tiny|none  --init-dumpable yes|no  --nesting\n"
 	      "  --restart no|on-failure|always  --max-restarts N  --compat32  -t\n"
+	      "  --mount allow  --userspec USER[:GROUP]  --groups G1,G2  --host-ns pid|net|ipc|uts  --isolate\n"
+	      "  --proc fresh|host|none  --sys none|host  --dev cell|host|none  --pristine-root yes  --ctty keep\n"
 	      "  --net nat[:lan|:host]  --mem-fallback rlimit  --tmp-size N  --run-size N  --shm-size N\n"
 	      "  --log-max N  --egress-deny CIDR  --egress-allow CIDR  --egress-proxy-allow HOST:PORT\n"
 	      "  --egress-route NAME=https://HOST[:PORT][/BASE]  --egress-route-header NAME:Header=secret:NAME\n"
@@ -198,6 +200,7 @@ static const char *const value_options[] = {
 	"egress-allow", "egress-proxy-allow", "mask", "mask-opt", "policy", "egress-route",
 	"egress-route-header", "secret-source", "snapshot-include", "delegate", "delegate-max-cells", "delegate-max-mem",
 	"delegate-max-pids", "delegate-max-disk", "disk-max", "apparmor", "apparmor-opt",
+	"mount", "userspec", "groups", "host-ns", "proc", "sys", "dev", "pristine-root", "ctty",
 };
 
 static int is_value_option(const char *key)
@@ -278,6 +281,11 @@ static int parse_run_options(int argc, char **argv, juno_spec *spec, struct run_
 			rc = juno_spec_set_option(spec, "delegate", "yes");
 			if (rc)
 				return fail("delegate", rc);
+			continue;
+		}
+		if (!strcmp(arg, "--isolate")) {
+			if (juno_spec_set_option(spec, "isolate", "yes"))
+				return fail("isolate", -EINVAL);
 			continue;
 		}
 		if (!strcmp(arg, "--compat32")) {

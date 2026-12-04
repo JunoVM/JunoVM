@@ -21,6 +21,7 @@ A policy is a whitelist. A list key that is absent allows nothing beyond the san
 | `max-pids` | number | no | `pids` is unset or larger |
 | `max-cells` | number | no | that many other named cells of this user already run under this same root policy (see max-cells below) |
 | `nesting` | `allow`, `deny` | no | the spec has `nesting` and the policy does not allow it; absent means `deny` |
+| `mount` | `allow`, `deny` | no | the spec has `mount = allow` or `keep-cap sys_admin` and the policy does not allow it; absent means `deny`. A spec with `dev = host` also needs `allow-device` to cover `/dev` |
 | `writable-root` | absolute path, no `.` or `..` | yes | a writable source is not under one root: every `bind` (not `bind-ro`), the upper of every `bind-cow`, `workspace`, `root = dir:PATH` and an explicit `overlay:UPPER` is resolved with `realpath`, then opened one component at a time without following symlinks, and the path of the opened object is compared with the resolved roots, per path component (`/wr2` is not under `/wr`); a root that does not exist allows nothing. At start the cell mounts from that same pinned object, so a symlink swapped in after the check cannot redirect it |
 | `allow-device` | absolute path | yes | a `bind` or `bind-ro` whose source (resolved) is a block or char device is not under an entry |
 | `exec` | `allow`, `deny` | no | extension: with `deny` every `exec` into the cell is refused |

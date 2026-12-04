@@ -241,6 +241,89 @@ static int opt_compat_pids(juno_spec *spec, const char *value)
 	return 0;
 }
 
+static int yes_no(const char *value, const char *yes, const char *no, bool *out)
+{
+	if (!strcmp(value, yes))
+		*out = true;
+	else if (!strcmp(value, no))
+		*out = false;
+	else
+		return -EINVAL;
+	return 0;
+}
+
+static int opt_mount(juno_spec *spec, const char *value) { return yes_no(value, "allow", "deny", &spec->mount_ok); }
+static int opt_pristine(juno_spec *spec, const char *value) { return yes_no(value, "yes", "no", &spec->pristine_root); }
+static int opt_ctty(juno_spec *spec, const char *value) { return yes_no(value, "keep", "new", &spec->ctty_keep); }
+
+static int fs_mode(const char *value, const char *fresh, int *out)
+{
+	if (fresh && !strcmp(value, fresh))
+		*out = JUNO_FS_FRESH;
+	else if (!strcmp(value, "host"))
+		*out = JUNO_FS_HOST;
+	else if (!strcmp(value, "none"))
+		*out = JUNO_FS_NONE;
+	else
+		return -EINVAL;
+	return 0;
+}
+
+static int opt_proc(juno_spec *spec, const char *value) { return fs_mode(value, "fresh", &spec->proc_mode); }
+static int opt_sys(juno_spec *spec, const char *value) { return fs_mode(value, NULL, &spec->sys_mode); }
+static int opt_dev(juno_spec *spec, const char *value) { return fs_mode(value, "cell", &spec->dev_mode); }
+
+/* USER[:GROUP] or :GROUP; names are looked up at start, in the root */
+static int opt_userspec(juno_spec *spec, const char *value)
+{
+	const char *colon = strchr(value, ':');
+
+	if (!*value || (colon == value && !colon[1]) || (colon && strchr(colon + 1, ':')) ||
+	    strlen(value) >= sizeof spec->userspec || strchr(value, '\n')) {
+		juno_seterr("userspec: want USER[:GROUP] or :GROUP");
+		return -EINVAL;
+	}
+	snprintf(spec->userspec, sizeof spec->userspec, "%s", value);
+	return 0;
+}
+
+static int opt_groups(juno_spec *spec, const char *value)
+{
+	if (strspn(value, ",") == strlen(value) || strlen(value) >= sizeof spec->groups ||
+	    strpbrk(value, ":\n")) {
+		juno_seterr("groups: want G1,G2,...");
+		return -EINVAL;
+	}
+	snprintf(spec->groups, sizeof spec->groups, "%s", value);
+	return 0;
+}
+
+static int opt_host_ns(juno_spec *spec, const char *value)
+{
+	if (!strcmp(value, "pid"))
+		spec->compat_pids = true;
+	else if (!strcmp(value, "net"))
+		return juno_spec_set_net(spec, JUNO_NET_HOST, NULL);
+	else if (!strcmp(value, "ipc"))
+		spec->host_ipc = true;
+	else if (!strcmp(value, "uts"))
+		spec->host_uts = true;
+	else
+		return -EINVAL;
+	return 0;
+}
+
+/* every namespace the cell's own again */
+static int opt_isolate(juno_spec *spec, const char *value)
+{
+	if (strcmp(value, "yes"))
+		return -EINVAL;
+	spec->compat_pids = spec->host_ipc = spec->host_uts = false;
+	if (spec->net == JUNO_NET_HOST)
+		return juno_spec_set_net(spec, JUNO_NET_NONE, NULL);
+	return 0;
+}
+
 static int opt_net(juno_spec *spec, const char *value)
 {
 	if (!strcmp(value, "none"))
@@ -335,6 +418,10 @@ static int opt_seccomp(juno_spec *spec, const char *value)
 		return juno_spec_set_seccomp(spec, JUNO_SECCOMP_ALLOWLIST);
 	if (!strcmp(value, "learn"))
 		return juno_spec_set_seccomp(spec, JUNO_SECCOMP_LEARN);
+	if (!strcmp(value, "denylist"))
+		return juno_spec_set_seccomp(spec, JUNO_SECCOMP_DENYLIST);
+	if (!strcmp(value, "abi"))
+		return juno_spec_set_seccomp(spec, JUNO_SECCOMP_ABI);
 	if (!strncmp(value, "file:", 5)) {
 		char why[300] = "";
 		long *nrs = NULL, *nrs32 = NULL;
@@ -610,6 +697,9 @@ static const struct spec_option {
 	{ "mask-opt", opt_mask_opt }, { "policy", opt_policy }, { "policy-data", opt_policy_data },
 	{ "policy-root", opt_policy_root },
 	{ "preset-applied", opt_preset_applied }, { "compat-pids", opt_compat_pids },
+	{ "mount", opt_mount }, { "userspec", opt_userspec }, { "groups", opt_groups },
+	{ "host-ns", opt_host_ns }, { "isolate", opt_isolate }, { "proc", opt_proc }, { "sys", opt_sys },
+	{ "dev", opt_dev }, { "pristine-root", opt_pristine }, { "ctty", opt_ctty },
 	{ "snapshot-include", opt_snapshot_include },
 	{ "delegate", opt_delegate }, { "delegate-max-cells", opt_deleg_cells },
 	{ "delegate-max-mem", opt_deleg_mem }, { "delegate-max-pids", opt_deleg_pids }, { "delegate-max-disk", opt_deleg_disk }, { "parent", opt_parent },
@@ -983,7 +1073,9 @@ static void write_argv(const juno_spec *spec, FILE *fp)
 
 int juno_spec_write(const juno_spec *spec, FILE *fp)
 {
-static const char *const seccomp_names[] = { "default", "strict", "off", "allowlist", "learn", "file" };
+static const char *const seccomp_names[] = { "default", "strict", "off", "allowlist", "learn", "file",
+	"denylist", "abi" };
+static const char *const fs_names[] = { "", "fresh", "host", "none" };
 	char key[64];
 
 	if (strcmp(spec->backend, "ns"))
@@ -1030,6 +1122,26 @@ static const char *const seccomp_names[] = { "default", "strict", "off", "allowl
 	fprintf(fp, "compat32 = %s\n", spec->compat32 ? "yes" : "no");
 	if (spec->compat_pids)
 		fputs("compat-pids = yes\n", fp);
+	if (spec->mount_ok)
+		fputs("mount = allow\n", fp);
+	if (spec->host_ipc)
+		fputs("host-ns = ipc\n", fp);
+	if (spec->host_uts)
+		fputs("host-ns = uts\n", fp);
+	if (spec->proc_mode)
+		fprintf(fp, "proc = %s\n", fs_names[spec->proc_mode]);
+	if (spec->sys_mode)
+		fprintf(fp, "sys = %s\n", fs_names[spec->sys_mode]);
+	if (spec->dev_mode)
+		fprintf(fp, "dev = %s\n", spec->dev_mode == JUNO_FS_FRESH ? "cell" : fs_names[spec->dev_mode]);
+	if (spec->pristine_root)
+		fputs("pristine-root = yes\n", fp);
+	if (spec->ctty_keep)
+		fputs("ctty = keep\n", fp);
+	if (spec->userspec[0])
+		juno_put_key_value(fp, "userspec", spec->userspec);
+	if (spec->groups[0])
+		juno_put_key_value(fp, "groups", spec->groups);
 	for (int i = 0; i < spec->n_deny; i++)
 		juno_put_key_value(fp, "egress-deny", spec->egress_deny[i]);
 	for (int i = 0; i < spec->n_allow; i++)
