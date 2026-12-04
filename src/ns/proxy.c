@@ -305,7 +305,7 @@ static int parse_connect_line(int client, char *head, size_t head_len, char **ho
 }
 
 /* one client connection, in its own process */
-static void handle(int client)
+static void handle(int client, int ctl)
 {
 	static const char established[] = "HTTP/1.1 200 Connection established\r\n\r\n";
 	char head[HEAD_MAX + 1];
@@ -319,7 +319,7 @@ static void handle(int client)
 	if (!end)
 		return;
 	request_len = end + 4 - head;
-	if (ns_route_request(proxy_spec, client, head, request_len, head_len))
+	if (ns_route_request(proxy_spec, client, ctl, head, request_len, head_len))
 		return;
 	if (parse_connect_line(client, head, request_len, &host, &port) < 0)
 		return;
@@ -345,41 +345,85 @@ static void handle(int client)
 	close(upstream);
 }
 
+/* Accepts, forks a handler per connection, and keeps the route upstream pool; each handler
+ * talks to the pool over its own SEQPACKET pair (ctl). */
 static void serve(int listen_fd, int cell_fd)
 {
-	int child_count = 0;
+	struct { pid_t pid; int ctl; } kids[MAX_CONNS];
+	int nkids = 0, routes = proxy_spec->nroutes > 0;
 
 	signal(SIGPIPE, SIG_IGN);
 	prctl(PR_SET_PDEATHSIG, SIGKILL);
+	ns_route_pool_init(proxy_spec);
 	for (;;) {
-		struct pollfd fds[2] = { { cell_fd, POLLIN, 0 }, { listen_fd, POLLIN, 0 } };
-		int client;
+		struct pollfd fds[2 + MAX_CONNS + 64];
+		int nfds = 2, client, ctl[2] = { -1, -1 }, wait_ms = 1000, t;
 		pid_t child;
 
-		poll(fds, 2, 1000);
+		fds[0] = (struct pollfd){ cell_fd, POLLIN, 0 };
+		fds[1] = (struct pollfd){ listen_fd, POLLIN, 0 };
+		for (int i = 0; i < nkids; i++)
+			fds[nfds++] = (struct pollfd){ kids[i].ctl, kids[i].ctl >= 0 ? POLLIN : 0, 0 };
+		nfds += ns_route_pool_poll(fds + nfds, 64);
+		t = ns_route_pool_timeout();
+		if (t >= 0 && t < wait_ms)
+			wait_ms = t;
+		poll(fds, nfds, wait_ms);
 		if (fds[0].revents)
 			_exit(0);
-		while (child_count > 0 && waitpid(-1, NULL, WNOHANG) > 0)
-			child_count--;
+		for (int i = 0; i < nkids; i++) {
+			if (kids[i].ctl >= 0 && fds[2 + i].revents && ns_route_pool_ctl(kids[i].ctl) < 0) {
+				close(kids[i].ctl);
+				kids[i].ctl = -1;
+			}
+		}
+		ns_route_pool_events(fds + 2 + nkids, nfds - 2 - nkids);
+		while ((child = waitpid(-1, NULL, WNOHANG)) > 0) {
+			if (ns_route_pool_reaped(child))
+				continue;
+			for (int i = 0; i < nkids; i++) {
+				if (kids[i].pid == child) {
+					/* its lease, if any, goes when the ctl reads EOF */
+					if (kids[i].ctl >= 0) {
+						ns_route_pool_ctl(kids[i].ctl);
+						close(kids[i].ctl);
+					}
+					kids[i] = kids[--nkids];
+					break;
+				}
+			}
+		}
 		if (!(fds[1].revents & POLLIN))
 			continue;
 
 		client = accept4(listen_fd, NULL, NULL, SOCK_CLOEXEC);
 		if (client < 0)
 			continue;
-		if (child_count >= MAX_CONNS) {
+		if (nkids >= MAX_CONNS || (routes && socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, ctl) < 0)) {
 			close(client);
 			continue;
 		}
 		child = fork();
 		if (child == 0) {
 			close(listen_fd);
+			for (int i = 0; i < nkids; i++)
+				if (kids[i].ctl >= 0)
+					close(kids[i].ctl);
+			if (ctl[0] >= 0)
+				close(ctl[0]);
+			ns_route_pool_forget();
 			prctl(PR_SET_PDEATHSIG, SIGKILL);
-			handle(client);
+			handle(client, ctl[1]);
 			_exit(0);
 		}
-		if (child > 0)
-			child_count++;
+		if (ctl[1] >= 0)
+			close(ctl[1]);
+		if (child > 0) {
+			kids[nkids].pid = child;
+			kids[nkids++].ctl = ctl[0];
+		} else if (ctl[0] >= 0) {
+			close(ctl[0]);
+		}
 		close(client);
 	}
 }

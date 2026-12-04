@@ -76,7 +76,16 @@ void ns_proxy_reply(int fd, const char *status);
 void ns_proxy_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 int ns_route_prepare(const juno_spec *s);
 /* 1 when the request was for /route/..., served (or refused) here; 0 to carry on as before */
-int ns_route_request(const juno_spec *s, int client, const char *head, size_t request_len, size_t head_len);
+int ns_route_request(const juno_spec *s, int client, int ctl, const char *head, size_t request_len, size_t head_len);
+/* upstream pool, kept by the proxy's serving process; handlers lease over a SEQPACKET ctl socket */
+struct pollfd;
+void ns_route_pool_init(const juno_spec *s);
+int ns_route_pool_poll(struct pollfd *fds, int max);
+void ns_route_pool_events(const struct pollfd *fds, int n);
+int ns_route_pool_ctl(int ctl);
+int ns_route_pool_reaped(pid_t pid);
+void ns_route_pool_forget(void);
+int ns_route_pool_timeout(void);
 int ns_init_find(char *out, size_t len);
 int ns_egress_plan(const juno_spec *s, struct ns_ctx *c);
 int ns_egress_apply(struct ns_ctx *c);

@@ -110,15 +110,16 @@ el=$(( ($(date +%s%N) - t0) / 1000000 ))
 [ "$el" -lt 12000 ]; r=$?
 chk route-idle-timeout-closes "a stalled upstream is cut after the idle limit (1.5 s override), not held: ${el} ms, code $o"
 
-# the idle cut must also kill the TLS helper, not just close our side
+# the idle cut must also kill the TLS helper, not just close our side (other cells keep idle pooled ones)
+base=$(pgrep -fc "s_client.*-connect 127.0.0.1:$PORT")
 JUNO_ROUTE_IDLE_MS=1200 named rt4 -d $ROUTE --secret-source "file:$SD" -- sleep 300
 waitfor 'psl | grep -q "^rt4 .*running"' 10
 t0=$(date +%s%N)
 timeout 30 "$JUNO" exec rt4 -- curl -s -o /dev/null -w '%{http_code}' --max-time 25 "$U/stall" > "$T/idle4.out" 2>&1 &
 c=$!
-waitfor "[ \"\$(pgrep -fc \"s_client.*-\"\"connect 127.0.0.1:$PORT\")\" -ge 1 ]" 8; seen=$?
+waitfor "[ \"\$(pgrep -fc \"s_client.*-\"\"connect 127.0.0.1:$PORT\")\" -gt $base ]" 8; seen=$?
 wait $c; o=$(cat "$T/idle4.out"); el=$(( ($(date +%s%N) - t0) / 1000000 ))
-waitfor "[ \"\$(pgrep -fc \"s_client.*-\"\"connect 127.0.0.1:$PORT\")\" -eq 0 ]" 8; gone=$?
+waitfor "[ \"\$(pgrep -fc \"s_client.*-\"\"connect 127.0.0.1:$PORT\")\" -le $base ]" 8; gone=$?
 [ "$seen" = 0 ] && [ "$gone" = 0 ] && [ "$el" -lt 8000 ]; r=$?
 chk route-idle-kills-tls-helper "stall cut in ${el} ms (code $o): helper seen during the stall=$([ "$seen" = 0 ] && echo yes || echo no), gone after=$([ "$gone" = 0 ] && echo yes || echo no)"
 
