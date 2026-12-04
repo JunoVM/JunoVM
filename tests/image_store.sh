@@ -7,7 +7,7 @@
 F=$JT/fix
 mkdir -p "$F/ocidir" "$F/bad"
 read -r L1 L2 CFG < <(python3 -I "$ROOT/tests/image_fixture.py" "$F")
-S=$JUNO_DATA_DIR/images
+S=$JUNO_DATA_DIR/.images
 
 o=$("$JUNO" image import "$F/docker.tar" deb:1 2>&1)
 [ "$o" = "deb:1 sha256:$CFG" ] && [ -d "$S/layers/sha256-$L1" ] && [ -d "$S/layers/sha256-$L2" ]; r=$?

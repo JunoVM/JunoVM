@@ -24,7 +24,7 @@ A digest mismatch refuses the whole import; nothing is recorded and no new layer
 
 ## Store
 
-`$JUNO_DATA_DIR/images` (default `$XDG_DATA_HOME/juno/images`, else `~/.local/share/juno/images`):
+`$JUNO_DATA_DIR/.images` (default `$XDG_DATA_HOME/juno/.images`, else `~/.local/share/juno/.images`):
 
 - `layers/sha256-HEX/`: one extracted layer, keyed by the digest of the blob as stored. Extraction runs in a
   temporary directory and is renamed into place; the layer directory is mode 0555 afterwards. Images sharing a layer

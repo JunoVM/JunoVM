@@ -124,11 +124,11 @@ static int store_dir(char *out, size_t len)
 	int n;
 
 	if ((env = getenv("JUNO_DATA_DIR")) && *env)
-		n = snprintf(out, len, "%s/images", env);
+		n = snprintf(out, len, "%s/.images", env);
 	else if ((env = getenv("XDG_DATA_HOME")) && *env)
-		n = snprintf(out, len, "%s/juno/images", env);
+		n = snprintf(out, len, "%s/juno/.images", env);
 	else if ((env = getenv("HOME")) && *env)
-		n = snprintf(out, len, "%s/.local/share/juno/images", env);
+		n = snprintf(out, len, "%s/.local/share/juno/.images", env);
 	else
 		return -ENOENT;
 	return n < 0 || (size_t)n >= len ? -ENAMETOOLONG : 0;
