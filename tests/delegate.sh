@@ -2,7 +2,7 @@
 # Copyright 2026, Dario Casalinuovo.
 # SPDX-License-Identifier: LGPL-2.1-or-later
 # Child-cell delegation: the sub-broker at /run/juno.sock, the child quota, isolation of siblings,
-# nesting = deny staying in force, and removal of children with their parent.
+# nesting = deny staying in force, nested delegation, and removal of children with their parent.
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 if ! J -- true >/dev/null 2>"$T/pre.err"; then
@@ -121,6 +121,22 @@ r=$?; chk no-widen-nesting "a child cannot ask for nesting"
 out=$(inside par "$K run -d --name w --net host -- sleep 5" 2>&1); rc=$?
 [ $rc -ne 0 ]
 r=$?; chk no-widen-net "a child cannot ask for the host network"
+
+# --- a child asking for delegate = yes delegates again, charged to every ancestor -------------------------
+"$JUNO" run -d --name nst --spec "$(spec nst 'delegate-max-cells = 2')" -- sleep 120 >/dev/null 2>&1
+waitfor "alive nst" 5
+inside nst "$K run -d --name m --delegate -- sleep 100" >/dev/null 2>&1
+waitfor "alive nst.m" 5
+inside nst.m 'test -S /run/juno.sock' >/dev/null 2>&1 && "$JUNO" exec nst -- $K exec m -- $K run -d --name g -- sleep 100 >/dev/null 2>&1
+waitfor "alive nst.m.g" 5
+r=$?; chk nested-broker "a child started with delegate = yes has a sub-broker of its own"
+out=$("$JUNO" exec nst -- $K exec m -- $K run -d --name h -- sleep 100 2>&1); rc=$?
+[ $rc -ne 0 ] && echo "$out" | grep -q "under 'nst'"
+r=$?; chk nested-quota "a grandchild counts against the delegating ancestor's quota"
+"$JUNO" stop nst --time 2 >/dev/null 2>&1
+waitfor "! alive nst.m.g" 10
+r=$?; chk nested-takes-all "stopping the top cell stops its grandchildren"
+"$JUNO" rm -f nst >/dev/null 2>&1
 
 # --- stop / remove, and the parent takes its children along ------------------------------------------------
 inside par "$K stop a --time 1" >/dev/null 2>&1

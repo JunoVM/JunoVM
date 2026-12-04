@@ -22,7 +22,7 @@ delegate-max-pids = 512
 - The cell must be named (`juno run --name`), because children are named `PARENT.CHILD`.
 - A child can reach only what its parent can: its policy is the parent's, tightened and never widened (network rank, binds, mounts, capabilities, seccomp, limits, nesting). Bind sources must lie under the parent's own roots. A request that would widen is refused with `POLICY_DENIED` and the key that failed. Keys that could carry authority (`policy`, `secret-source`, `egress-route-header`, `publish`, `parent`) are refused.
 - Quotas are checked on the host under one lock across the tree, against the delegating cell and each of its ancestors, counting every live descendant. A refused start returns `QUOTA`.
-- A cell sees and acts on its own direct children only. Other cells, siblings and the cell itself are `ENOENT`. A child gets no sub-broker.
+- A cell sees and acts on its own direct children only. Other cells, siblings and the cell itself are `ENOENT`. A child gets a sub-broker of its own only when it asks for `delegate = yes`; its children are charged to it and to every delegating ancestor.
 - Stopping or removing the parent stops and removes its descendants; children of a parent that vanished stop themselves.
 - `events` inside the cell streams `child_started` and `child_exited`.
 
