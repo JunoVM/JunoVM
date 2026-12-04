@@ -4,6 +4,7 @@
  * and boots them behind the experimental guard JUNO_QEMU_BOOT=1. @RUN@ is filled in by the
  * launcher (qemu_start below) with the per-cell run directory. */
 #include "internal.h"
+#include "image.h"
 #include "qexec.h"
 #include <dirent.h>
 #include <errno.h>
@@ -199,8 +200,6 @@ static int qemu_validate(const juno_spec *s)
 		return refuse("egress-deny/egress-allow", "are ns-only (pasta rules)");
 	if (s->nproxy || s->nroutes || s->nrhdr || s->secret_source)
 		return refuse("egress-proxy-allow/egress-route/secret-source", "are not supported yet");
-	if (s->root_kind == JUNO_ROOT_IMAGE)
-		return refuse("root = image", "is ns-only for now");
 	if (s->root_kind == JUNO_ROOT_OVERLAY || s->nlayers)
 		return refuse("root = overlay", "is ns-only (use root = dir:PATH or qemu.image)");
 	if (s->net == JUNO_NET_HOST || s->net == JUNO_NET_SHARED)
@@ -222,7 +221,7 @@ static int qemu_validate(const juno_spec *s)
 	if (s->root_kind == JUNO_ROOT_DIR && !plain_path(s->root_path))
 		return refuse("root", "path may not contain a comma or newline");
 	if (s->qemu_opt[QO_IMAGE] && s->root_kind != JUNO_ROOT_HOST_RO)
-		return refuse("qemu.image", "cannot combine with root = dir:PATH");
+		return refuse("qemu.image", "cannot combine with root = dir:PATH or image:NAME");
 	return 0;
 }
 
@@ -256,7 +255,7 @@ static const char *host_arch(void)
 	return !uname(&u) && !strcmp(u.machine, "aarch64") ? "aarch64" : "x86_64";
 }
 
-struct share { const char *path; bool ro; char tag[16]; };
+struct share { const char *path; bool ro, xattr; char tag[16]; };
 
 /* The command lines of one boot. ACCELS are the -accel options in try order: the
  * Linux backend passes kvm then tcg (qemu_dry_run below), the Windows backend
@@ -272,13 +271,33 @@ int juno_qemu_dry_run(const juno_spec *s, FILE *out, const char *const *accels)
 	int nsh = 0;
 	bool root_ro = true;
 	uint64_t mib = DEFAULT_MEM_MIB;
+	struct juno_image img = { 0 };
+	char *const *argv = s->argv;
+	const char *cwd = s->cwd;
+	int rc;
 
 	if (!s->qemu_opt[QO_KERNEL] || !s->qemu_opt[QO_INITRD]) {
 		juno_seterr("qemu backend: qemu.kernel and qemu.initrd are required (direct kernel boot)");
 		return -EINVAL;
 	}
-	if (!s->argv || !s->argv[0]) {
+	/* image root: its layers become read-only shares, its defaults fill what the spec leaves */
+	if (s->root_kind == JUNO_ROOT_IMAGE) {
+		if ((rc = juno_image_resolve(s->image, &img)))
+			return rc;
+		for (int i = 0; i < img.nlayers; i++)
+			if (!plain_path(img.layers[i])) {
+				juno_seterr("image %s: layer path may not contain a comma or newline", s->image);
+				juno_image_free(&img);
+				return -EINVAL;
+			}
+		if ((!argv || !argv[0]) && img.nargv)
+			argv = img.argv;
+		if (!cwd)
+			cwd = img.cwd;
+	}
+	if (!argv || !argv[0]) {
 		juno_seterr("spec: no command given");
+		juno_image_free(&img);
 		return -EINVAL;
 	}
 	if (s->limit_set[JUNO_LIMIT_MEMORY]) {
@@ -287,15 +306,22 @@ int juno_qemu_dry_run(const juno_spec *s, FILE *out, const char *const *accels)
 			mib = MIN_MEM_MIB;
 	}
 
-	sh = calloc((size_t)s->nmounts + 2, sizeof *sh);
-	if (!sh)
+	sh = calloc((size_t)s->nmounts + (size_t)img.nlayers + 2, sizeof *sh);
+	if (!sh) {
+		juno_image_free(&img);
 		return -ENOMEM;
+	}
 	/* the cfg share carries /cfg/run to the guest and comes first */
 	snprintf(sh[nsh].tag, sizeof sh->tag, "cfg");
 	sh[nsh].path = "@RUN@/cfg";
 	sh[nsh].ro = true;
 	nsh++;
-	if (!image) {
+	for (int i = 0; i < img.nlayers; i++) {
+		sh[nsh].path = img.layers[i];
+		sh[nsh].ro = sh[nsh].xattr = true;
+		snprintf(sh[nsh++].tag, sizeof sh->tag, "l%d", i);
+	}
+	if (!image && !img.nlayers) {
 		sh[nsh].path = s->root_kind == JUNO_ROOT_DIR ? s->root_path : "/";
 		sh[nsh].ro = s->root_kind != JUNO_ROOT_DIR;
 		root_ro = sh[nsh].ro;
@@ -331,6 +357,8 @@ int juno_qemu_dry_run(const juno_spec *s, FILE *out, const char *const *accels)
 			out_arg(out, "--sandbox=none");
 			if (sh[i].ro)
 				out_arg(out, "--readonly");
+			if (sh[i].xattr)
+				out_arg(out, "--xattr");
 			fputc('\n', out);
 		}
 	}
@@ -428,7 +456,7 @@ int juno_qemu_dry_run(const juno_spec *s, FILE *out, const char *const *accels)
 	/* the guest init reads this file from the cfg share; one key=value per line */
 	fputs("# cfg (the file /cfg/run in the guest)\n", out);
 	out_arg(out, "hostname=%s", s->hostname ? s->hostname : "juno");
-	out_arg(out, "cwd=%s", s->cwd ? s->cwd : "/");
+	out_arg(out, "cwd=%s", cwd ? cwd : "/");
 	out_arg(out, "net=%s", s->net == JUNO_NET_NAT ? "nat" : "none");
 	out_arg(out, "tty=%s", s->tty ? "yes" : "no");
 	if (s->limit_set[JUNO_LIMIT_PIDS])
@@ -436,10 +464,12 @@ int juno_qemu_dry_run(const juno_spec *s, FILE *out, const char *const *accels)
 	out_arg(out, "share=%s", opt(s, QO_SHARE, "virtiofs"));
 	if (image)
 		out_arg(out, "root=blk:/dev/vda:rw");
+	else if (img.nlayers)
+		out_arg(out, "root=overlay:%d", img.nlayers);
 	else
 		out_arg(out, "root=root:%s", root_ro ? "ro" : "rw");
 	for (int i = 0; i < nsh; i++) {
-		if (!strcmp(sh[i].tag, "root") || !strcmp(sh[i].tag, "cfg"))
+		if (sh[i].tag[0] != 'm')
 			continue;
 		out_arg(out, "mount=%s:%s:%s", sh[i].tag, s->mounts[atoi(sh[i].tag + 1)].dst, sh[i].ro ? "ro" : "rw");
 	}
@@ -447,11 +477,16 @@ int juno_qemu_dry_run(const juno_spec *s, FILE *out, const char *const *accels)
 		if (s->mounts[i].kind == JUNO_MOUNT_TMPFS)
 			out_arg(out, "tmpfs=%s", s->mounts[i].dst);
 	}
+	/* the image's env first: the guest sets them in order, so the spec's win */
+	for (int i = 0; i < img.nenv; i++)
+		if (!strchr(img.env[i], '\n'))
+			out_arg(out, "env=%s", img.env[i]);
 	for (int i = 0; i < s->nenv; i++)
 		out_arg(out, "env=%s", s->env[i]);
-	for (char *const *a = s->argv; *a; a++)
+	for (char *const *a = argv; *a; a++)
 		out_arg(out, "argv=%s", *a);
 	free(sh);
+	juno_image_free(&img);
 	return 0;
 }
 
@@ -469,7 +504,7 @@ static int qemu_probe(char *report, size_t len)
 		"caveat: qemu's stdout is the serial console: the guest writes there; exec runs one command at a time, without a tty\n"
 		"caveat: no seccomp or landlock inside the guest; the VM is the boundary (seccomp = default/off accepted and ignored)\n"
 		"caveat: fd passing is copied as streams; pass_fd is rejected\n"
-		"caveat: host-ro root shares the host / read-only; overlay roots, masks, nesting, user, idmap, keep-cap are rejected\n"
+		"caveat: host-ro root shares the host / read-only; image roots are an overlay in the guest; overlay roots, masks, nesting, user, idmap, keep-cap are rejected\n"
 		"caveat: net = nat only (user-mode); nat:lan, nat:host, host and shared are rejected; publish becomes hostfwd\n"
 		"caveat: that nat network is not configured inside the guest yet\n"
 		"caveat: egress policy, proxy routes and secrets are ns-only: a guest is not a namespace\n"

@@ -6,9 +6,17 @@
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 G=$ROOT/tests/golden/qemu
 
+# a store record for store-image.cell, written by hand: layer paths print as @DATA@
+I=$JUNO_DATA_DIR/.images
+LB=sha256-$(printf 'b%.0s' $(seq 64))
+LA=sha256-$(printf 'a%.0s' $(seq 64))
+mkdir -p "$I/names" "$I/layers/$LB" "$I/layers/$LA"
+printf '{"name":"demo","format":"oci","digest":"","layers":["%s","%s"],"env":["PATH=/usr/bin:/bin","FOO=img"],"cwd":"/app","entrypoint":["/bin/app"],"cmd":["--serve"],"user":""}' \
+	"$LB" "$LA" > "$I/names/demo.json"
+
 for cell in "$G"/*.cell; do
 	n=$(basename "$cell" .cell)
-	"$JUNO" run --spec "$cell" --dry-run --quiet > "$T/$n.out" 2> "$T/$n.err"
+	"$JUNO" run --spec "$cell" --dry-run --quiet 2> "$T/$n.err" | sed "s|$JUNO_DATA_DIR|@DATA@|g" > "$T/$n.out"
 	if diff -u "$G/$n.argv" "$T/$n.out" > "$T/$n.diff"; then
 		ok "golden-$n" "generated argv matches $n.argv"
 	else
@@ -41,6 +49,9 @@ reject nofile "'nofile' is ns-only" --nofile 100
 reject cpu-weight "cpu-weight" --cpu-weight 100
 reject mask "'mask' is ns-only" --mask /etc
 reject overlay "root = overlay" --root overlay
+reject image-missing "nope" --root image:nope
+reject image-badname "image" --root image:../x
+reject image-qcow2 "cannot combine" --root image:demo --qemu.image /x.qcow2
 reject net-host "net = host" --net host
 reject nat-lan "nat:lan" --net nat:lan
 reject egress "egress-deny" --net nat --egress-deny 10.0.0.0/8

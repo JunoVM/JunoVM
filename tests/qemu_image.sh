@@ -1,0 +1,100 @@
+#!/bin/bash
+# Copyright 2026, Dario Casalinuovo.
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# qemu backend: a real boot of root = image:NAME. Runs only with JUNO_QEMU_KERNEL set (a kernel
+# whose modules dir holds overlay.ko, JUNO_QEMU_MODULES, default the host's); the initrd is
+# made here. The image is imported from a two-layer archive: busybox below, a file set above.
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
+if [ -z "$JUNO_QEMU_KERNEL" ]; then
+	skp all "JUNO_QEMU_KERNEL is not set"
+	summary qemu_image.sh
+	exit $?
+fi
+B=$T/bin
+mkdir -p "$B" "$T/xdg"
+chmod 700 "$T/xdg"
+for d in /usr/libexec /usr/lib/qemu /usr/bin; do
+	[ -x "$d/virtiofsd" ] && { ln -sf "$d/virtiofsd" "$B/virtiofsd"; break; }
+done
+SHARE=${JUNO_QEMU_SHARE:-virtiofs}
+if [ "$SHARE" = virtiofs ] && [ ! -x "$B/virtiofsd" ]; then
+	skp all "no virtiofsd"
+	summary qemu_image.sh
+	exit $?
+fi
+
+make -s -C "$ROOT" initrd ${JUNO_QEMU_MODULES:+JUNO_QEMU_MODULES=$JUNO_QEMU_MODULES} > "$T/make.out" 2>&1; r=$?
+chk initrd "make initrd$( [ $r -ne 0 ] && echo ": $(tail -c 200 "$T/make.out" | tr '\n' ' ')" )"
+
+# the bottom layer: busybox with its libraries and a few files
+R=$T/rootfs
+mkdir -p "$R/bin"
+for f in /usr/bin/busybox $(ldd /usr/bin/busybox | grep -o '/[^ ]*'); do
+	mkdir -p "$R$(dirname "$f")"
+	cp -L "$f" "$R$f"
+done
+[ -e "$R/bin/busybox" ] || cp -L /usr/bin/busybox "$R/bin/busybox"
+for a in sh cat echo ls pwd; do ln -s busybox "$R/bin/$a"; done
+mkdir -p "$R/odir"
+echo base > "$R/base.txt"
+echo lower > "$R/shadow.txt"
+echo gone > "$R/gone.txt"
+echo old > "$R/odir/old.txt"
+python3 "$ROOT/tests/qemu_image_fixture.py" "$R" "$T/demo.tar" &&
+	"$JUNO" image import "$T/demo.tar" demo > "$T/import.out" 2>&1; r=$?
+chk import "juno image import of the two-layer archive$( [ $r -ne 0 ] && echo ": $(head -c 200 "$T/import.out")" )"
+L=$JUNO_DATA_DIR/.images/layers
+find "$L" -printf '%p %s %m\n' | sort > "$T/before"
+
+# boot SCRIPT OUTFILE: the cell's status in r; the qemu PIDs it starts are the only ones stopped
+EXTRA_CLEANUP='for p in $(cat "$T/qemu.pids" 2>/dev/null); do kill "$p" 2>/dev/null; done; true'
+boot() {
+	local jpid wpid
+
+	XDG_RUNTIME_DIR=$T/xdg JUNO_QEMU_BOOT=1 PATH="$B:$PATH" timeout 120 \
+		"$JUNO" run --backend qemu --qemu.kernel "$JUNO_QEMU_KERNEL" --qemu.initrd "$ROOT/build/juno-initrd.img" \
+		--qemu.share "$SHARE" --root image:demo --timeout 100 --quiet -- /bin/sh -c "$1" > "$2" 2>&1 &
+	jpid=$!
+	( for _ in $(seq 200); do pgrep -f "qemu-system.*$T/xdg" >> "$T/qemu.pids" 2>/dev/null; sleep 0.5; done ) &
+	wpid=$!
+	wait "$jpid"; r=$?
+	kill "$wpid" 2>/dev/null
+}
+
+script='ls /gone.txt 2>/dev/null || echo no-gone; ls /odir; cat /base.txt /app/top.txt /shadow.txt; echo "cwd=$(pwd) var=$IMGVAR"; echo new > /new.txt; echo more >> /base.txt; cat /new.txt; cat /base.txt'
+boot "$script" "$T/out"
+out=$(tr -d '\r' < "$T/out")
+if [ $r -eq 0 ]; then
+	ok boot "the guest ran on the image root ($SHARE)"
+else
+	bad boot "rc=$r: $(printf '%s' "$out" | tail -c 400 | tr '\n' ' ')"
+fi
+has() { printf '%s\n' "$out" | grep -qx -- "$1"; }
+r=0; has base || r=1; has top || r=1
+chk layers-both "files of the bottom and the top layer are seen"
+r=0; has upper || r=1; has lower && r=1
+chk layers-order "the top layer shadows the bottom one"
+r=0; has no-gone || r=1; has new.txt || r=1; has old.txt && r=1
+chk whiteouts "a whiteout hides a lower file, an opaque dir hides the lower dir"
+has 'cwd=/app var=fromimage'; r=$?
+chk image-defaults "the image's cwd and env apply"
+r=0; has new || r=1; has more || r=1
+chk upper-writes "the guest writes to its root"
+find "$L" -printf '%p %s %m\n' | sort > "$T/after"
+r=0
+cmp -s "$T/before" "$T/after" || r=1
+[ -z "$(find "$L" -name new.txt -path '*/new.txt' ! -path '*/odir/*')" ] || r=1
+chk layers-untouched "no write reached a layer"
+
+# an initrd without the module: the guest says so instead of a bare mount error
+make -s -C "$ROOT" initrd JUNO_QEMU_MODULES="$T/none" > "$T/make2.out" 2>&1
+boot /bin/true "$T/out2"
+if [ $r -eq 125 ] && grep -q 'initrd has no /lib/modules/overlay.ko' "$T/out2"; then
+	ok no-module "rc=125: $(grep -o 'qinit: root=overlay[^(]*' "$T/out2" | head -1)"
+else
+	bad no-module "rc=$r: $(tail -c 300 "$T/out2" | tr '\n' ' ')"
+fi
+make -s -C "$ROOT" initrd ${JUNO_QEMU_MODULES:+JUNO_QEMU_MODULES=$JUNO_QEMU_MODULES} > /dev/null 2>&1
+
+summary qemu_image.sh

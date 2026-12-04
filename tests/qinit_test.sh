@@ -52,6 +52,16 @@ else
 	bad check-blk-root "rc=$r out='$out'"
 fi
 
+# an image root: the layers top first over a tmpfs upper
+printf 'root=overlay:3\nargv=/bin/true\n' > "$T/ovl"
+out=$("$QINIT" --check "$T/ovl" 2>/dev/null); r=$?
+if [ $r -eq 0 ] && [ "$out" = "root overlay l0:l1:l2 upper tmpfs
+exec /bin/true" ]; then
+	ok check-overlay-root "plan: root overlay l0:l1:l2 upper tmpfs"
+else
+	bad check-overlay-root "rc=$r out='$out'"
+fi
+
 # --- 2. every error: exit 2 and "qinit: line N: MESSAGE" on stderr ---------------------------
 errcheck() {
 	local name=$1 msg=$2 body=$3 err out
@@ -68,6 +78,8 @@ errcheck() {
 errcheck unknown "qinit: line 2: unknown key 'bogus'" '# c\nbogus=1\nargv=/bin/true\n'
 errcheck no-argv "qinit: line 3: missing argv" 'net=none\ntmpfs=/tmp\n'
 errcheck mount-fields "qinit: line 2: mount must be TAG:DST:ro|rw" 'argv=/bin/true\nmount=data\n'
+errcheck overlay-zero "qinit: line 1: overlay layer count must be 1..64, got '0'" 'root=overlay:0\nargv=/bin/true\n'
+errcheck overlay-word "qinit: line 1: overlay layer count must be 1..64, got 'x'" 'root=overlay:x\nargv=/bin/true\n'
 errcheck bad-mode "qinit: line 1: mode must be ro or rw, got 'bad'" 'root=root:bad\nargv=/bin/true\n'
 
 # --- 3. make initrd: the image holds the init and the skeleton -------------------------------
@@ -82,6 +94,19 @@ for want in init cfg newroot dev proc sys; do
 	grep -qxE "(\./)?$want" "$T/list"; r=$?
 	chk "initrd-entry-$want" "the archive lists $want"
 done
+
+# overlay.ko of the host kernel, decompressed, when the host has it as a module
+mods=/lib/modules/$(uname -r)/kernel/fs/overlayfs
+if ls "$mods"/overlay.ko* >/dev/null 2>&1; then
+	grep -qxE '(\./)?lib/modules/overlay.ko' "$T/list"; r=$?
+	if [ $r -eq 0 ]; then
+		zcat "$ROOT/build/juno-initrd.img" | (mkdir -p "$T/k" && cd "$T/k" && cpio -id --quiet lib/modules/overlay.ko 2>/dev/null)
+		[ "$(head -c 4 "$T/k/lib/modules/overlay.ko" | od -An -c | tr -d ' ')" = '177ELF' ]; r=$?
+	fi
+	chk initrd-overlay-ko "lib/modules/overlay.ko is an uncompressed ELF module"
+else
+	skp initrd-overlay-ko "no overlay module under $mods"
+fi
 
 rm -rf "$T/x"; mkdir -p "$T/x"
 zcat "$ROOT/build/juno-initrd.img" | (cd "$T/x" && cpio -id --quiet init 2>/dev/null); r=$?

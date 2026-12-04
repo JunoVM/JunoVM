@@ -47,10 +47,21 @@ build/juno-qinit: tools/qinit.c src/qexec.h
 # the guest initrd: /init is qinit, the rest is the skeleton the guest mounts on
 initrd: build/juno-initrd.img
 
-build/juno-initrd.img: build/juno-qinit
+# image roots need overlayfs: overlay.ko of the guest kernel is taken from JUNO_QEMU_MODULES
+JUNO_QEMU_MODULES ?= /lib/modules/$(shell uname -r)
+
+build/juno-initrd.img: build/juno-qinit FORCE
 	rm -rf build/initrd.d
-	mkdir -p build/initrd.d/dev build/initrd.d/proc build/initrd.d/sys build/initrd.d/cfg build/initrd.d/newroot
+	mkdir -p build/initrd.d/dev build/initrd.d/proc build/initrd.d/sys build/initrd.d/cfg build/initrd.d/newroot build/initrd.d/lib/modules
 	install -m 755 build/juno-qinit build/initrd.d/init
+	@ko=$$(ls "$(JUNO_QEMU_MODULES)"/kernel/fs/overlayfs/overlay.ko* 2>/dev/null | head -1); \
+	case "$$ko" in \
+	"") echo "juno: no overlay.ko under $(JUNO_QEMU_MODULES): image roots will not boot (set JUNO_QEMU_MODULES)";; \
+	*.xz) xz -dc "$$ko" > build/initrd.d/lib/modules/overlay.ko;; \
+	*.zst) zstd -qdc "$$ko" > build/initrd.d/lib/modules/overlay.ko;; \
+	*.gz) gzip -dc "$$ko" > build/initrd.d/lib/modules/overlay.ko;; \
+	*) cp "$$ko" build/initrd.d/lib/modules/overlay.ko;; \
+	esac
 	(cd build/initrd.d && find . | cpio -o -H newc --quiet) | gzip -n > $@
 
 build/juno: tools/juno.c build/libjuno.a
@@ -82,7 +93,7 @@ test: all
 	@export JUNO_TEST_TMP=$$(mktemp -d /tmp/juno-make.XXXXXX); rc=0; \
 	bash tests/run.sh || rc=1; bash tests/shconf.sh || rc=1; ./build/json_fuzz || rc=1; ./build/api_test || rc=1; bash tests/cgroup.sh || rc=1; \
 	bash tests/trial_agent.sh || rc=1; bash tests/trial_mail.sh || rc=1; bash tests/install_test.sh || rc=1; \
-	bash tests/adversarial.sh || rc=1; bash tests/events.sh || rc=1; bash tests/policy.sh || rc=1; bash tests/mask.sh || rc=1; bash tests/secrets.sh || rc=1; bash tests/snapshot.sh || rc=1; bash tests/image_root.sh || rc=1; bash tests/cow.sh || rc=1; bash tests/sh.sh || rc=1; bash tests/delegate.sh || rc=1; bash tests/disk.sh || rc=1; bash tests/qemu_dryrun.sh || rc=1; bash tests/qemu_boot.sh || rc=1; bash tests/qemu_exec.sh || rc=1; bash tests/qinit_test.sh || rc=1; bash tests/backends.sh || rc=1; bash tests/apparmor.sh || rc=1; bash tests/imgtar.sh || rc=1; bash tests/image_store.sh || rc=1; $(MAKE) -s test-go || rc=1; \
+	bash tests/adversarial.sh || rc=1; bash tests/events.sh || rc=1; bash tests/policy.sh || rc=1; bash tests/mask.sh || rc=1; bash tests/secrets.sh || rc=1; bash tests/snapshot.sh || rc=1; bash tests/image_root.sh || rc=1; bash tests/cow.sh || rc=1; bash tests/sh.sh || rc=1; bash tests/delegate.sh || rc=1; bash tests/disk.sh || rc=1; bash tests/qemu_dryrun.sh || rc=1; bash tests/qemu_boot.sh || rc=1; bash tests/qemu_exec.sh || rc=1; bash tests/qemu_image.sh || rc=1; bash tests/qinit_test.sh || rc=1; bash tests/backends.sh || rc=1; bash tests/apparmor.sh || rc=1; bash tests/imgtar.sh || rc=1; bash tests/image_store.sh || rc=1; $(MAKE) -s test-go || rc=1; \
 	$(MAKE) -s check-tmp || rc=1; exit $$rc
 
 # Go client tests (stdlib only); JUNO_BIN picks the juno binary under test. SKIP without a go toolchain.
@@ -98,6 +109,7 @@ test-go: all
 test-qemu: all
 	@bash tests/qemu_dryrun.sh
 	@bash tests/qemu_boot.sh
+	@bash tests/qemu_image.sh
 
 # src/win/ stubs: syntax-checked only, with MinGW headers when a cross compiler
 # exists, else with src/win/win_shim.h; nothing is linked or run on Linux
