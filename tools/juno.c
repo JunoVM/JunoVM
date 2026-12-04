@@ -152,6 +152,7 @@ static int usage(void)
 	      "       juno events [--log] NAME | policy check FILE [run options]\n"
 	      "       juno snapshot NAME TAG | snapshots NAME | snapshot-rm NAME TAG | restore NAME TAG\n"
 	      "       juno fork NAME TAG NEW [-d] [run options] [-- cmd]\n"
+	      "       juno image import FILE|DIR NAME | image ls | image inspect NAME | image rm NAME\n"
 	      "       --json (run -d --name, ps, rm, up, down, snapshot*, restore, fork -d): result on stdout\n"
 	      "run options: --name NAME  -d  --spec FILE  --root host-ro|dir:PATH|overlay[:UPPER]\n"
 	      "  --layer PATH  --bind SRC:DST  --bind-ro SRC:DST  --bind-cow SRC:DST[:UPPER]\n  --tmpfs DST  --net none|host|shared:NAME\n"
@@ -524,6 +525,42 @@ static int cmd_net(int argc, char **argv)
 	if (!strcmp(argv[2], "rm") && argc == 4) {
 		rc = juno_net_remove(argv[3]);
 		return rc ? fail("net rm", rc) : 0;
+	}
+	return usage();
+}
+
+/* src/image.c, not part of the public API */
+int juno_image_import(const char *path, const char *name, char *digest, size_t digestlen);
+int juno_image_list(int json, FILE *out);
+int juno_image_inspect(const char *name, FILE *out);
+int juno_image_rm(const char *name);
+
+static int cmd_image(int argc, char **argv)
+{
+	const char *sub = argc >= 3 ? argv[2] : "";
+	char digest[72] = "";
+	int rc;
+
+	if (!strcmp(sub, "import") && argc == 5) {
+		rc = juno_image_import(argv[3], argv[4], digest, sizeof digest);
+		if (rc)
+			return fail("image import", rc);
+		if (json_mode)
+			printf("{\"ok\":true,\"name\":\"%s\",\"digest\":\"%s\"}\n", argv[4], digest);
+		else
+			printf("%s %s\n", argv[4], digest);
+		return 0;
+	}
+	if (!strcmp(sub, "ls") && argc == 3)
+		return juno_image_list(json_mode, stdout) ? fail("image ls", -EIO) : 0;
+	if (!strcmp(sub, "inspect") && argc == 4)
+		return (rc = juno_image_inspect(argv[3], stdout)) ? fail("image inspect", rc) : 0;
+	if (!strcmp(sub, "rm") && argc == 4) {
+		if ((rc = juno_image_rm(argv[3])))
+			return fail("image rm", rc);
+		if (json_mode)
+			puts("{\"ok\":true}");
+		return 0;
 	}
 	return usage();
 }
@@ -2689,6 +2726,8 @@ int main(int argc, char **argv)
 	}
 	if (!strcmp(cmd, "rmtree"))
 		return cmd_rmtree(argc, argv);
+	if (!strcmp(cmd, "image"))
+		return cmd_image(argc, argv);
 	if (!strcmp(cmd, "policy"))
 		return cmd_policy(argc, argv);
 	if (!strcmp(cmd, "events") && (argc >= 3 || getenv("JUNO_BROKER")))

@@ -27,6 +27,7 @@
 | `juno snapshot-rm NAME TAG` | Remove a snapshot (`EBUSY` while a fork uses it). |
 | `juno fork NAME TAG NEW [-d] [run options] [-- cmd]` | Start the new named cell NEW from snapshot TAG of NAME: the snapshot is an extra read-only lower layer, the upper is fresh, included binds are copied to NEW's own data dir. NAME's policy applies and counts for `max-cells`. Run options after NEW apply on top; `--name`, `--spec`, `--preset`, `-t` are refused. |
 | `juno restore NAME TAG` | Put the stopped cell NAME back to the snapshot (upper and included binds). |
+| `juno image import FILE\|DIR NAME` | Import a `docker save` tar, an OCI layout (dir or tar) or a plain rootfs tar(.gz/.xz/.zst) as NAME; digests are verified, layers stored once. `image ls`, `image inspect NAME`, `image rm NAME` (drops layers no other name uses). See images.md. |
 | `juno rmtree PATH...` | Remove trees that contain files owned by your subuids. |
 
 ## JSON mode
