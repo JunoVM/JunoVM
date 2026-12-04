@@ -199,6 +199,8 @@ static int qemu_validate(const juno_spec *s)
 		return refuse("egress-deny/egress-allow", "are ns-only (pasta rules)");
 	if (s->nproxy || s->nroutes || s->nrhdr || s->secret_source)
 		return refuse("egress-proxy-allow/egress-route/secret-source", "are not supported yet");
+	if (s->root_kind == JUNO_ROOT_IMAGE)
+		return refuse("root = image", "is ns-only for now");
 	if (s->root_kind == JUNO_ROOT_OVERLAY || s->nlayers)
 		return refuse("root = overlay", "is ns-only (use root = dir:PATH or qemu.image)");
 	if (s->net == JUNO_NET_HOST || s->net == JUNO_NET_SHARED)

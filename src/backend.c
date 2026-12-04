@@ -26,11 +26,13 @@ int juno_backend_need(const struct juno_backend *backend, const char *name)
 	return 0;
 }
 
+static int start(const juno_spec *spec, const struct juno_backend *backend, juno_cell **out);
+
 int juno_start(const juno_spec *spec, juno_cell **out)
 {
 	const struct juno_backend *backend = juno_backend_find(spec->backend);
-	char key[64];
-	juno_cell *cell;
+	char key[64], *tmp_upper = NULL;
+	juno_spec *expanded = NULL;
 	int rc = juno_spec_check_policy(spec, key, sizeof key);
 
 	if (rc)
@@ -38,6 +40,27 @@ int juno_start(const juno_spec *spec, juno_cell **out)
 	rc = juno_backend_need(backend, spec->backend);
 	if (rc)
 		return rc;
+	if (spec->root_kind != JUNO_ROOT_IMAGE || backend != &juno_ns_backend)
+		return start(spec, backend, out);
+	rc = juno_image_expand(spec, &expanded, &tmp_upper);
+	if (rc)
+		return rc;
+	rc = start(expanded, backend, out);
+	juno_spec_free(expanded);
+	if (rc && tmp_upper)
+		juno_rmtree(tmp_upper);
+	if (rc)
+		free(tmp_upper);
+	else
+		(*out)->rm_upper = tmp_upper;
+	return rc;
+}
+
+static int start(const juno_spec *spec, const struct juno_backend *backend, juno_cell **out)
+{
+	juno_cell *cell;
+	int rc;
+
 	if (backend->validate) {
 		rc = backend->validate(spec);
 		if (rc)

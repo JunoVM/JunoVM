@@ -176,6 +176,8 @@ static int opt_root(juno_spec *spec, const char *value)
 		return juno_spec_set_root(spec, JUNO_ROOT_OVERLAY, NULL);
 	if (!strncmp(value, "overlay:", 8))
 		return juno_spec_set_root(spec, JUNO_ROOT_OVERLAY, value + 8);
+	if (!strncmp(value, "image:", 6))
+		return juno_spec_set_root(spec, JUNO_ROOT_IMAGE, value + 6);
 	return -EINVAL;
 }
 
@@ -863,6 +865,10 @@ static void write_root(const juno_spec *spec, FILE *fp)
 	} else if (spec->root_kind == JUNO_ROOT_DIR) {
 		fputs("root = dir:", fp);
 		put_escaped(fp, spec->root_path);
+		fputc('\n', fp);
+	} else if (spec->root_kind == JUNO_ROOT_IMAGE) {
+		fputs("root = image:", fp);
+		put_escaped(fp, spec->image);
 		fputc('\n', fp);
 	} else if (spec->root_path) {
 		fputs("root = overlay:", fp);

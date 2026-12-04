@@ -930,6 +930,11 @@ static void ns_release(juno_cell *cell)
 		ns_cgroup_remove(cell->cgroup);
 		free(cell->cgroup);
 	}
+	if (cell->rm_upper) {
+		juno_rmtree(cell->rm_upper);
+		free(cell->rm_upper);
+		cell->rm_upper = NULL;
+	}
 	if (cell->workdir) {
 		char work_dir[4300];
 

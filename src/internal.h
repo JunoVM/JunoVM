@@ -24,7 +24,8 @@ struct juno_spec {
 	char backend[16];
 	char *qemu_opt[QO_MAX];		/* qemu.* backend options, NULL = default */
 	int root_kind;
-	char *root_path;
+	char *root_path;		/* image root: the upper, filled in at start */
+	char *image;			/* image root: the image name */
 	char **layers; int nlayers;
 	struct juno_mount *mounts; int nmounts;
 	int net;
@@ -78,6 +79,7 @@ struct juno_cell {
 	uint64_t deadline_ms;		/* 0 = none */
 	char *workdir, *cgroup;		/* removed on release */
 	char *cgprocs;			/* cgroup.procs that exec'd processes join */
+	char *rm_upper;			/* temp upper of an unnamed image cell */
 	char *rm_resolv;		/* resolv.conf mountpoint we created in a dir/overlay root */
 	int tmofd, ttyfd;		/* init timeout report; pty master of run -t */
 	pid_t learnpid;			/* --seccomp learn: the process serving the listener */
@@ -233,6 +235,9 @@ int juno_spec_save_at(const juno_spec *s, int dfd, const char *name);
 int juno_dirs(const char *name, char *rdir, char *ddir, size_t len);
 int juno_valid_name(const char *name);
 int juno_rm_tree(const char *path);
+/* image_root.c: root = image:NAME as an overlay spec; *tmp_upper is set for an unnamed cell */
+int juno_image_name_ok(const char *name);
+int juno_image_expand(const juno_spec *spec, juno_spec **out, char **tmp_upper);
 /* snapshot.c: refuse removing a cell whose snapshots a fork still uses (-EBUSY) */
 int juno_snapshot_busy(const char *name);
 int juno_cell_running(const char *name);

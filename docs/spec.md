@@ -6,7 +6,7 @@ A spec is a text file of `key = value` lines. Blank lines and lines starting wit
 
 | Key | Value | Default | Repeatable |
 |---|---|---|---|
-| `root` | `host-ro`, `dir:PATH`, `overlay`, `overlay:UPPER` | `host-ro` | no |
+| `root` | `host-ro`, `dir:PATH`, `overlay`, `overlay:UPPER`, `image:NAME` | `host-ro` | no |
 | `layer` | lower directory of an overlay root (no `,` or `:` in the path) | none | yes |
 | `bind` / `bind-ro` | `SRC:DST` (DST absolute) | none | yes |
 | `bind-cow` | `SRC:DST[:UPPER]` (copy-on-write view of SRC, see cli.md) | none | yes |
@@ -66,7 +66,7 @@ Which keys each backend accepts. `refused` stops a start with an error naming th
 | `qemu.image` | no | yes | cannot combine with `root = dir:PATH` |
 | `qemu.share` | no | yes | `virtiofs` or `9p` |
 | `qemu.cpus` | no | yes |  |
-| `root` | yes | caveat | `host-ro` and `dir:PATH` map; `overlay` is refused (use `dir:PATH` or `qemu.image`); path may not contain a comma or newline |
+| `root` | yes | caveat | `host-ro` and `dir:PATH` map; `overlay` and `image:NAME` are refused (use `dir:PATH` or `qemu.image`); path may not contain a comma or newline |
 | `layer` | yes | refused | `root = overlay` is ns-only |
 | `bind` | yes | yes | shared into the guest; source may not contain a comma or newline |
 | `bind-ro` | yes | yes | as `bind`, read-only |
@@ -182,6 +182,7 @@ that profile and is exactly the cell it was before when it does not.
 - `host-ro`: a 4 MB tmpfs with the host's `/usr`, `/bin`, `/sbin`, `/lib*` bound read-only, a generated `/etc` (passwd, group, hosts, hostname, nsswitch.conf, plus read-only `ld.so.cache`, `ld.so.conf(.d)`, `alternatives`, `ssl/certs`, `ca-certificates`, `localtime`, and the host `resolv.conf` with `net = host`), fresh `/proc`, `/dev`, `/tmp`, `/run`.
 - `dir:PATH`: PATH is bind-mounted as the root, writable. `/proc`, `/dev`, `/tmp`, `/run` are mounted over it; they must be directories or absent, symlinks make the start fail.
 - `overlay`: read-only `layer`s plus a writable upper directory (named cells: `$JUNO_DATA_DIR/NAME/upper`).
+- `image:NAME`: an imported image (`juno image import`), resolved when the cell starts: its layers become read-only lowers below any `layer` keys, the upper is the cell's own (named cells: `$JUNO_DATA_DIR/NAME/upper`; unnamed: a temporary directory removed with the cell). The image's env, cwd and argv are defaults: a spec `env` key, `cwd` or `argv` wins, and with no command the image's runs. A non-root image user is not applied yet (a notice says so). A missing image fails the start. Snapshots and forks work as on `overlay`.
 
 Example spec (run and verified):
 ```

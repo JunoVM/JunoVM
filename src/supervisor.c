@@ -1898,6 +1898,11 @@ static int serve(const juno_spec *spec, const char *name, int detach, int report
 
 		snprintf(upper, sizeof upper, "%s/upper", sup.data_dir);
 		juno_spec_set_root(sup.spec, JUNO_ROOT_OVERLAY, upper);
+	} else if (sup.spec->root_kind == JUNO_ROOT_IMAGE && !sup.spec->root_path) {
+		char upper[700];
+
+		snprintf(upper, sizeof upper, "%s/upper", sup.data_dir);
+		sup.spec->root_path = strdup(upper);
 	}
 	for (int i = 0; i < sup.spec->nmounts; i++) {
 		struct juno_mount *m = &sup.spec->mounts[i];

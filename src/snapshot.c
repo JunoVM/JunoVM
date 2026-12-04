@@ -604,7 +604,7 @@ static int load_cell_spec(const char *data, juno_spec **spec)
 /* the cell's overlay upper; a cell on another root kind has nothing to snapshot */
 static int upper_of(const juno_spec *spec, const char *data, const char *name, char *out, size_t len)
 {
-	if (spec->root_kind != JUNO_ROOT_OVERLAY) {
+	if (spec->root_kind != JUNO_ROOT_OVERLAY && spec->root_kind != JUNO_ROOT_IMAGE) {
 		juno_seterr("cell '%s' has no overlay root, so there is nothing to snapshot", name);
 		return -EINVAL;
 	}
@@ -1112,8 +1112,8 @@ int juno_fork(const char *name, const char *tag, const char *newname, int detach
 		if (spec->policy)	/* its own state directory is where the fork's upper and copies live */
 			juno_policy_add_root(spec->policy, ndata);
 	}
-	if (spec->root_kind != JUNO_ROOT_OVERLAY) {
-		juno_seterr("a fork needs an overlay root");
+	if (spec->root_kind != JUNO_ROOT_OVERLAY && spec->root_kind != JUNO_ROOT_IMAGE) {
+		juno_seterr("a fork needs an overlay or image root");
 		rc = -EINVAL;
 		goto out;
 	}
@@ -1133,8 +1133,12 @@ int juno_fork(const char *name, const char *tag, const char *newname, int detach
 	if (rc)
 		goto out;
 	snprintf(path, sizeof path, "%s/upper", ndata);
-	if ((rc = juno_spec_set_root(spec, JUNO_ROOT_OVERLAY, path)))
+	if (spec->root_kind == JUNO_ROOT_IMAGE) {	/* the fork's supervisor puts the upper there */
+		free(spec->root_path);
+		spec->root_path = NULL;
+	} else if ((rc = juno_spec_set_root(spec, JUNO_ROOT_OVERLAY, path))) {
 		goto out;
+	}
 	for (int i = 0; i < m.ninc; i++) {
 		struct juno_mount *mnt = rw_bind(spec, m.inc[i]);
 

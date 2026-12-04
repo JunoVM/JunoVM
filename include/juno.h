@@ -16,7 +16,7 @@ extern "C" {
 typedef struct juno_spec juno_spec;
 typedef struct juno_cell juno_cell;
 
-enum { JUNO_ROOT_HOST_RO = 1, JUNO_ROOT_DIR, JUNO_ROOT_OVERLAY };
+enum { JUNO_ROOT_HOST_RO = 1, JUNO_ROOT_DIR, JUNO_ROOT_OVERLAY, JUNO_ROOT_IMAGE };
 enum { JUNO_MOUNT_BIND = 1, JUNO_MOUNT_TMPFS, JUNO_MOUNT_MASK, JUNO_MOUNT_COW };
 #define JUNO_MNT_RO 0x1u
 #define JUNO_MASK_OPTIONAL 0x1u	/* juno_spec_add_mask: skip when the path does not exist */

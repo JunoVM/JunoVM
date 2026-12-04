@@ -45,6 +45,7 @@ void juno_spec_free(juno_spec *spec)
 	if (!spec)
 		return;
 	free(spec->root_path);
+	free(spec->image);
 	free_strv(spec->layers);
 	for (int i = 0; i < spec->nmounts; i++) {
 		free(spec->mounts[i].src);
@@ -124,14 +125,24 @@ int juno_spec_set_root(juno_spec *spec, int kind, const char *path)
 {
 	if (TOO_LONG(path))
 		return -E2BIG;
-	if (kind < JUNO_ROOT_HOST_RO || kind > JUNO_ROOT_OVERLAY)
+	if (kind < JUNO_ROOT_HOST_RO || kind > JUNO_ROOT_IMAGE)
 		return -EINVAL;
+	if (kind == JUNO_ROOT_IMAGE) {
+		if (!path || !juno_image_name_ok(path))
+			return -EINVAL;
+		spec->root_kind = kind;
+		free(spec->root_path);
+		spec->root_path = NULL;
+		return replace_string(&spec->image, path);
+	}
 	if (kind == JUNO_ROOT_DIR && (!path || path[0] == 0))
 		return -EINVAL;
 	if (path && !path[0])
 		path = NULL;
 
 	spec->root_kind = kind;
+	free(spec->image);
+	spec->image = NULL;
 	if (!path) {
 		free(spec->root_path);
 		spec->root_path = NULL;
@@ -620,6 +631,7 @@ juno_spec *juno_spec_dup(const juno_spec *spec)
 		return NULL;
 	*copy = *spec;
 	copy->root_path = spec->root_path ? strdup(spec->root_path) : NULL;
+	copy->image = spec->image ? strdup(spec->image) : NULL;
 	copy->cwd = spec->cwd ? strdup(spec->cwd) : NULL;
 	copy->hostname = spec->hostname ? strdup(spec->hostname) : NULL;
 	copy->apparmor = spec->apparmor ? strdup(spec->apparmor) : NULL;
@@ -658,7 +670,7 @@ juno_spec *juno_spec_dup(const juno_spec *spec)
 	copy->nmounts = copy->nll = 0;
 	copy->stdio[0] = copy->stdio[1] = copy->stdio[2] = -1;
 
-	if ((spec->root_path && !copy->root_path) || (spec->cwd && !copy->cwd) ||
+	if ((spec->root_path && !copy->root_path) || (spec->image && !copy->image) || (spec->cwd && !copy->cwd) ||
 	    (spec->hostname && !copy->hostname) || (spec->apparmor && !copy->apparmor) ||
 	    (spec->netname && !copy->netname) ||
 	    (spec->preset_used && !copy->preset_used) || (spec->policy && !copy->policy) ||

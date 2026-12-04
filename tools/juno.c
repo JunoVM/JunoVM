@@ -154,7 +154,7 @@ static int usage(void)
 	      "       juno fork NAME TAG NEW [-d] [run options] [-- cmd]\n"
 	      "       juno image import FILE|DIR NAME | image ls | image inspect NAME | image rm NAME\n"
 	      "       --json (run -d --name, ps, rm, up, down, snapshot*, restore, fork -d): result on stdout\n"
-	      "run options: --name NAME  -d  --spec FILE  --root host-ro|dir:PATH|overlay[:UPPER]\n"
+	      "run options: --name NAME  -d  --spec FILE  --root host-ro|dir:PATH|overlay[:UPPER]|image:NAME\n"
 	      "  --layer PATH  --bind SRC:DST  --bind-ro SRC:DST  --bind-cow SRC:DST[:UPPER]\n  --tmpfs DST  --net none|host|shared:NAME\n"
 	      "  --publish [ADDR:]HOSTPORT:CELLPORT  --hostname N  --env K=V  --cwd P  --mem BYTES\n"
 	      "  --pids N  --nofile N  --cpu-weight N  --timeout SECONDS  --seccomp default|strict|off|allowlist|learn|file:PATH\n"
