@@ -18,6 +18,7 @@
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/utsname.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #define META_MAX (4 << 20)
@@ -936,6 +937,77 @@ static void drop_unused(const char *store, const char *layer)
 	snprintf(path, sizeof path, "%s/layers/%s", store, layer);
 	chmod(path, 0700);
 	juno_rmtree(path);
+	snprintf(path, sizeof path, "%s/sqfs/%s.sqfs", store, layer);
+	unlink(path);
+}
+
+int juno_image_sqfs_tool(void)
+{
+	const char *a = getenv("PATH");
+	char p[PATH_MAX];
+
+	for (a = a ? a : "/usr/bin:/bin"; *a; ) {
+		const char *e = strchrnul(a, ':');
+
+		if (e > a && snprintf(p, sizeof p, "%.*s/mksquashfs", (int)(e - a), a) < (int)sizeof p &&
+		    !access(p, X_OK))
+			return 1;
+		a = *e ? e + 1 : e;
+	}
+	return 0;
+}
+
+int juno_image_sqfs(const char *layer, char *out, size_t len, int build)
+{
+	char store[STORE_LEN], tmp[PATH_MAX];
+	const char *base = strrchr(layer, '/');
+	int lock, st, rc;
+	pid_t pid;
+
+	base = base ? base + 1 : layer;
+	if (strncmp(base, "sha256-", 7) || !hex64_ok(base + 7))
+		return -EINVAL;
+	if ((rc = store_dir(store, sizeof store)))
+		return rc;
+	if (snprintf(out, len, "%s/sqfs/%s.sqfs", store, base) >= (int)len)
+		return -ENAMETOOLONG;
+	if (!build || !access(out, R_OK))
+		return 0;
+	if ((lock = store_open(store, sizeof store)) < 0)
+		return lock;
+	snprintf(tmp, sizeof tmp, "%s/sqfs", store);
+	if ((rc = mkdirs(tmp)) || !access(out, R_OK))
+		goto done;
+	snprintf(tmp, sizeof tmp, "%s.tmp", out);
+	unlink(tmp);
+	if ((pid = fork()) < 0) {
+		rc = -errno;
+		goto done;
+	}
+	if (!pid) {
+		int null = open("/dev/null", O_WRONLY);
+
+		if (null >= 0)
+			dup2(null, 1);
+		execlp("mksquashfs", "mksquashfs", layer, tmp, "-noappend", "-xattrs", "-no-progress",
+		       "-quiet", "-comp", "zstd", (char *)NULL);
+		_exit(127);
+	}
+	while (waitpid(pid, &st, 0) < 0)
+		if (errno != EINTR) {
+			st = -1;
+			break;
+		}
+	if (st) {
+		unlink(tmp);
+		rc = fail(-EIO, "mksquashfs %s: failed%s", layer, "");
+	} else if (rename(tmp, out) < 0) {
+		rc = -errno;
+		unlink(tmp);
+	}
+done:
+	close(lock);
+	return rc;
 }
 
 int juno_image_rm(const char *name)

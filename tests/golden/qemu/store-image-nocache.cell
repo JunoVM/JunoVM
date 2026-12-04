@@ -1,0 +1,8 @@
+backend = qemu
+qemu.kernel = /boot/vmlinuz
+qemu.initrd = /boot/juno-initrd.img
+qemu.arch = x86_64
+root = image:demo
+bind-ro = /srv/data:/data
+env = FOO=spec
+qemu.image-cache = off

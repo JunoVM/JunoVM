@@ -33,7 +33,8 @@
 #define MAX_ENV 64
 #define MAX_ARG 64
 #define MAX_LAYER 64
-#define OVERLAY_KO "/lib/modules/overlay.ko"
+#define MODDIR "/lib/modules/"
+#define MAX_DISK 26
 #define VALLEN 512
 #define P9DATA "trans=virtio,msize=262144"
 #define PATH_DEF "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
@@ -41,7 +42,7 @@
 struct mnt { char tag[64]; char dst[256]; int ro; };
 
 struct cfg {
-	int root_blk, root_ro, root_layers, pids_set, nmnt, ntmp, nenv, nargs;	/* root defaults to ro */
+	int root_blk, root_ro, root_layers, layer_blk, pids_set, nmnt, ntmp, nenv, nargs;	/* root defaults to ro */
 	unsigned long pids;
 	char root_dev[128], share[16], hostname[256], cwd[256], net[8], tty[8];
 	struct mnt mnts[MAX_MNT];
@@ -100,13 +101,15 @@ static int parse_root(struct cfg *c, char *val, char *err, size_t n)
 	int nf = split(val, ':', f, 3);
 	int ro;
 
-	if (nf == 2 && !strcmp(f[0], "overlay")) {
+	if ((nf == 2 || nf == 3) && !strcmp(f[0], "overlay")) {
 		char *end;
 		long v = strtol(f[1], &end, 10);
+		int blk = nf == 3;
 
-		if (!f[1][0] || *end || v < 1 || v > MAX_LAYER)
-			return errf(err, n, "overlay layer count must be 1..%d, got '%s'", MAX_LAYER, f[1]);
-		c->root_blk = 0; c->root_ro = 0; c->root_layers = (int)v;
+		if (blk && strcmp(f[2], "blk")) return errf(err, n, "overlay layers must be shares or blk, got '%s'", f[2]);
+		if (!f[1][0] || *end || v < 1 || v > (blk ? MAX_DISK : MAX_LAYER))
+			return errf(err, n, "overlay layer count must be 1..%d, got '%s'", blk ? MAX_DISK : MAX_LAYER, f[1]);
+		c->root_blk = 0; c->root_ro = 0; c->root_layers = (int)v; c->layer_blk = blk;
 		return 0;
 	}
 	if (nf == 2 && !strcmp(f[0], "root")) {
@@ -121,7 +124,7 @@ static int parse_root(struct cfg *c, char *val, char *err, size_t n)
 		snprintf(c->root_dev, sizeof c->root_dev, "%s", f[1]);
 		return 0;
 	}
-	return errf(err, n, "root must be TAG:ro|rw, blk:DEVICE:ro|rw or overlay:N");
+	return errf(err, n, "root must be TAG:ro|rw, blk:DEVICE:ro|rw or overlay:N[:blk]");
 }
 
 static int parse_mount(struct cfg *c, char *val, char *err, size_t n)
@@ -231,7 +234,10 @@ static void print_plan(const struct cfg *c)
 	if (c->root_blk) printf("root blk %s %s\n", c->root_dev, c->root_ro ? "ro" : "rw");
 	else if (c->root_layers) {
 		fputs("root overlay", stdout);
-		for (int i = 0; i < c->root_layers; i++) printf("%sl%d", i ? ":" : " ", i);
+		for (int i = 0; i < c->root_layers; i++)
+			if (c->layer_blk) printf("%s/dev/vd%c", i ? ":" : " ", 'a' + i);
+			else printf("%sl%d", i ? ":" : " ", i);
+		if (c->layer_blk) fputs(" squashfs", stdout);
 		puts(" upper tmpfs");
 	} else printf("root root %s\n", c->root_ro ? "ro" : "rw");
 	for (int i = 0; i < c->ntmp; i++) printf("tmpfs %s\n", c->tmps[i]);
@@ -320,24 +326,31 @@ static void move_into(const char *src)
 	if (mount(src, dst, NULL, MS_MOVE, NULL) < 0) fail_errno(src);
 }
 
-/* overlayfs is a module in the stock guest kernel: the initrd carries it */
-static void load_overlay(void)
+/* fs (a /proc/filesystems name) or the driver dir drv, else MODDIR NAME.ko from the initrd:
+ * modules in the stock guest kernel */
+static void load_module(const char *name, const char *fs, const char *drv)
 {
-	char line[128];
-	FILE *f = fopen("/proc/filesystems", "r");
+	char line[128], ko[64], msg[256];
+	FILE *f;
 	int fd, have = 0;
 
-	while (f && fgets(line, sizeof line, f))
-		if (strstr(line, "\toverlay\n")) have = 1;
-	if (f) fclose(f);
-	if (have) return;
-	if ((fd = open(OVERLAY_KO, O_RDONLY | O_CLOEXEC)) < 0) {
-		if (errno == ENOENT)
-			fail("root=overlay: the kernel has no overlayfs and the initrd has no " OVERLAY_KO
-			     " (rebuild it: make initrd JUNO_QEMU_MODULES=/lib/modules/VERSION)");
-		fail_errno(OVERLAY_KO);
+	if (fs && (f = fopen("/proc/filesystems", "r"))) {
+		snprintf(ko, sizeof ko, "\t%s\n", fs);
+		while (fgets(line, sizeof line, f))
+			if (strstr(line, ko)) have = 1;
+		fclose(f);
 	}
-	if (syscall(SYS_finit_module, fd, "", 0) < 0 && errno != EEXIST) fail_errno("load " OVERLAY_KO);
+	if (have || (drv && !access(drv, F_OK))) return;
+	snprintf(ko, sizeof ko, MODDIR "%s.ko", name);
+	if ((fd = open(ko, O_RDONLY | O_CLOEXEC)) < 0) {
+		if (errno == ENOENT) {
+			snprintf(msg, sizeof msg, "root=overlay: the kernel has no %s and the initrd has no %s"
+				 " (rebuild it: make initrd JUNO_QEMU_MODULES=/lib/modules/VERSION)", name, ko);
+			fail(msg);
+		}
+		fail_errno(ko);
+	}
+	if (syscall(SYS_finit_module, fd, "", 0) < 0 && errno != EEXIST) fail_errno(ko);
 	close(fd);
 }
 
@@ -347,14 +360,23 @@ static void mount_overlay(const struct cfg *c)
 	char tag[16], dir[64], *opts;
 	size_t len = 128 + (size_t)c->root_layers * 24, used;
 
-	load_overlay();
+	load_module("overlay", "overlay", NULL);
+	if (c->layer_blk) {
+		load_module("virtio_blk", NULL, "/sys/bus/virtio/drivers/virtio_blk");
+		load_module("squashfs", "squashfs", NULL);
+	}
 	if (!(opts = malloc(len))) fail("out of memory");
 	used = (size_t)snprintf(opts, len, "userxattr,upperdir=/ovl/upper,workdir=/ovl/work,lowerdir=");
 	for (int i = 0; i < c->root_layers; i++) {
 		snprintf(tag, sizeof tag, "l%d", i);
 		snprintf(dir, sizeof dir, "/layers/l%d", i);
 		if (mkdir_p(dir) < 0) fail_errno(dir);
-		mount_tag(tag, dir, 1, c);
+		if (c->layer_blk) {
+			char dev[16];
+
+			snprintf(dev, sizeof dev, "/dev/vd%c", 'a' + i);
+			if (mount(dev, dir, "squashfs", MS_RDONLY, NULL) < 0) fail_errno(dev);
+		} else mount_tag(tag, dir, 1, c);
 		used += (size_t)snprintf(opts + used, len - used, "%s%s", i ? ":" : "", dir);
 	}
 	if (mkdir_p("/ovl") < 0) fail_errno("mkdir /ovl");

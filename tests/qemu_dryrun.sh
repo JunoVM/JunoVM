@@ -14,9 +14,14 @@ mkdir -p "$I/names" "$I/layers/$LB" "$I/layers/$LA"
 printf '{"name":"demo","format":"oci","digest":"","layers":["%s","%s"],"env":["PATH=/usr/bin:/bin","FOO=img"],"cwd":"/app","entrypoint":["/bin/app"],"cmd":["--serve"],"user":""}' \
 	"$LB" "$LA" > "$I/names/demo.json"
 
+# mksquashfs on PATH picks the squashfs layer cache: a stub for *-sqfs and *-nocache, none elsewhere
+mkdir -p "$T/nosq" "$T/sq"
+printf '#!/bin/sh\nexit 1\n' > "$T/sq/mksquashfs"
+chmod +x "$T/sq/mksquashfs"
 for cell in "$G"/*.cell; do
 	n=$(basename "$cell" .cell)
-	"$JUNO" run --spec "$cell" --dry-run --quiet 2> "$T/$n.err" | sed "s|$JUNO_DATA_DIR|@DATA@|g" > "$T/$n.out"
+	case $n in *-sqfs|*-nocache) p=$T/sq;; *) p=$T/nosq;; esac
+	PATH=$p "$JUNO" run --spec "$cell" --dry-run --quiet 2> "$T/$n.err" | sed "s|$JUNO_DATA_DIR|@DATA@|g" > "$T/$n.out"
 	if diff -u "$G/$n.argv" "$T/$n.out" > "$T/$n.diff"; then
 		ok "golden-$n" "generated argv matches $n.argv"
 	else

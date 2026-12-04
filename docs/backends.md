@@ -8,7 +8,11 @@ A preset must not make the backend refuse: when the spec carries one (`preset-ap
 
 ## Backend options
 
-Namespaced keys, accepted as spec keys and `--key` options: `qemu.arch` (`x86_64`, `aarch64`; default the host), `qemu.machine` (default `q35`, `virt` on aarch64; `microvm` only with a kernel that has virtio-mmio built in), `qemu.kernel` and `qemu.initrd` (absolute paths, both required, no comma), `qemu.image` (a qcow2 root image, run through a throwaway overlay), `qemu.share` (`virtiofs` default, or `9p`), `qemu.cpus` (1-256, default 1). The `ns` backend rejects every `qemu.*` key.
+Namespaced keys, accepted as spec keys and `--key` options: `qemu.arch` (`x86_64`, `aarch64`; default the host), `qemu.machine` (default `q35`, `virt` on aarch64; `microvm` only with a kernel that has virtio-mmio built in), `qemu.kernel` and `qemu.initrd` (absolute paths, both required, no comma), `qemu.image` (a qcow2 root image, run through a throwaway overlay), `qemu.share` (`virtiofs` default, or `9p`), `qemu.cpus` (1-256, default 1), `qemu.image-cache` (`on` default, `off`; see Image roots below). The `ns` backend rejects every `qemu.*` key.
+
+## Image roots
+
+`root = image:NAME` boots the image's layers as an overlay in the guest, with a tmpfs upper. When `mksquashfs` is on PATH and `qemu.image-cache` is not `off`, each layer is packed once into `$JUNO_DATA_DIR/.images/sqfs/LAYER.sqfs` (zstd, user xattrs kept so whiteouts survive; built under the store lock to a temp file and renamed) and attached as a read-only raw virtio-blk disk; the guest gets `root=overlay:N:blk` and mounts `/dev/vda..` as squashfs. Otherwise every layer is a read-only share `l0..lN` and the guest gets `root=overlay:N`. The initrd carries `overlay.ko`, `virtio_blk.ko` and `squashfs.ko` (`make initrd`). Per-layer packing keeps the cache shared between images, like the layer store itself.
 
 ## Spec audit
 

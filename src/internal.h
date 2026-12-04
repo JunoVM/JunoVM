@@ -17,7 +17,7 @@ struct juno_policy;
 struct juno_ll { char *path; unsigned access; };
 struct juno_fdmap { int src, dst; };
 
-enum { QO_ARCH, QO_MACHINE, QO_KERNEL, QO_INITRD, QO_IMAGE, QO_SHARE, QO_CPUS, QO_MAX };
+enum { QO_ARCH, QO_MACHINE, QO_KERNEL, QO_INITRD, QO_IMAGE, QO_SHARE, QO_CPUS, QO_IMAGE_CACHE, QO_MAX };
 extern const char *const juno_qemu_keys[QO_MAX];
 
 struct juno_spec {

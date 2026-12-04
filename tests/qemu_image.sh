@@ -2,8 +2,10 @@
 # Copyright 2026, Dario Casalinuovo.
 # SPDX-License-Identifier: LGPL-2.1-or-later
 # qemu backend: a real boot of root = image:NAME. Runs only with JUNO_QEMU_KERNEL set (a kernel
-# whose modules dir holds overlay.ko, JUNO_QEMU_MODULES, default the host's); the initrd is
-# made here. The image is imported from a two-layer archive: busybox below, a file set above.
+# whose modules dir holds overlay.ko, virtio_blk.ko and squashfs.ko: JUNO_QEMU_MODULES, default
+# the host's); the initrd is made here. The image is imported from a two-layer archive: busybox
+# below, a file set above. Both layer transports boot: virtiofs shares (qemu.image-cache = off)
+# and cached squashfs disks.
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 if [ -z "$JUNO_QEMU_KERNEL" ]; then
@@ -47,45 +49,74 @@ chk import "juno image import of the two-layer archive$( [ $r -ne 0 ] && echo ":
 L=$JUNO_DATA_DIR/.images/layers
 find "$L" -printf '%p %s %m\n' | sort > "$T/before"
 
-# boot SCRIPT OUTFILE: the cell's status in r; the qemu PIDs it starts are the only ones stopped
+# boot SCRIPT OUTFILE [OPTION...]: the cell's status in r, the wall time in ms; the qemu PIDs it
+# starts are the only ones stopped
 EXTRA_CLEANUP='for p in $(cat "$T/qemu.pids" 2>/dev/null); do kill "$p" 2>/dev/null; done; true'
 boot() {
-	local jpid wpid
+	local jpid wpid t0 sc=$1 of=$2
 
+	shift 2
+	t0=$(date +%s%N)
 	XDG_RUNTIME_DIR=$T/xdg JUNO_QEMU_BOOT=1 PATH="$B:$PATH" timeout 120 \
 		"$JUNO" run --backend qemu --qemu.kernel "$JUNO_QEMU_KERNEL" --qemu.initrd "$ROOT/build/juno-initrd.img" \
-		--qemu.share "$SHARE" --root image:demo --timeout 100 --quiet -- /bin/sh -c "$1" > "$2" 2>&1 &
+		--qemu.share "$SHARE" --root image:demo --timeout 100 --quiet "$@" -- /bin/sh -c "$sc" > "$of" 2>&1 &
 	jpid=$!
 	( for _ in $(seq 200); do pgrep -f "qemu-system.*$T/xdg" >> "$T/qemu.pids" 2>/dev/null; sleep 0.5; done ) &
 	wpid=$!
 	wait "$jpid"; r=$?
+	ms=$(( ($(date +%s%N) - t0) / 1000000 ))
 	kill "$wpid" 2>/dev/null
 }
+has() { printf '%s\n' "$out" | grep -qx -- "$1"; }
 
 script='ls /gone.txt 2>/dev/null || echo no-gone; ls /odir; cat /base.txt /app/top.txt /shadow.txt; echo "cwd=$(pwd) var=$IMGVAR"; echo new > /new.txt; echo more >> /base.txt; cat /new.txt; cat /base.txt'
-boot "$script" "$T/out"
-out=$(tr -d '\r' < "$T/out")
-if [ $r -eq 0 ]; then
-	ok boot "the guest ran on the image root ($SHARE)"
+# the same assertions on either layer transport, V = shares or sqfs
+image_checks() {
+	local v=$1
+
+	shift
+	boot "$script" "$T/out-$v" "$@"
+	out=$(tr -d '\r' < "$T/out-$v")
+	if [ $r -eq 0 ]; then
+		ok "boot-$v" "the guest ran on the image root ($SHARE, layers as $v) in ${ms} ms"
+	else
+		bad "boot-$v" "rc=$r: $(printf '%s' "$out" | tail -c 400 | tr '\n' ' ')"
+	fi
+	r=0; has base || r=1; has top || r=1
+	chk "layers-both-$v" "files of the bottom and the top layer are seen"
+	r=0; has upper || r=1; has lower && r=1
+	chk "layers-order-$v" "the top layer shadows the bottom one"
+	r=0; has no-gone || r=1; has new.txt || r=1; has old.txt && r=1
+	chk "whiteouts-$v" "a whiteout hides a lower file, an opaque dir hides the lower dir"
+	has 'cwd=/app var=fromimage'; r=$?
+	chk "image-defaults-$v" "the image's cwd and env apply"
+	r=0; has new || r=1; has more || r=1
+	chk "upper-writes-$v" "the guest writes to its root"
+	find "$L" -printf '%p %s %m\n' | sort > "$T/after"
+	r=0
+	cmp -s "$T/before" "$T/after" || r=1
+	[ -z "$(find "$L" -name new.txt -path '*/new.txt' ! -path '*/odir/*')" ] || r=1
+	chk "layers-untouched-$v" "no write reached a layer"
+}
+
+Q=$JUNO_DATA_DIR/.images/sqfs
+image_checks shares --qemu.image-cache off
+[ -z "$(ls -A "$Q" 2>/dev/null)" ]; r=$?
+chk no-cache-off "image-cache = off builds no squashfs"
+if command -v mksquashfs > /dev/null; then
+	image_checks sqfs
+	n=$(ls "$Q"/sha256-*.sqfs 2>/dev/null | wc -l)
+	[ "$n" -eq 2 ] && [ -z "$(ls "$Q" | grep -v '\.sqfs$')" ]; r=$?
+	chk sqfs-cached "one squashfs per layer, no temp left ($n)"
+	stamp=$(stat -c %Y.%i "$Q"/*.sqfs | tr '\n' ' ')
+	t1=$ms
+	boot "echo warm" "$T/out-warm"
+	rr=$r
+	[ $r -eq 0 ] && [ "$stamp" = "$(stat -c %Y.%i "$Q"/*.sqfs | tr '\n' ' ')" ]; r=$?
+	chk sqfs-reused "a second boot reuses the cache (rc=$rr, cold ${t1} ms, warm ${ms} ms)"
 else
-	bad boot "rc=$r: $(printf '%s' "$out" | tail -c 400 | tr '\n' ' ')"
+	skp sqfs "no mksquashfs"
 fi
-has() { printf '%s\n' "$out" | grep -qx -- "$1"; }
-r=0; has base || r=1; has top || r=1
-chk layers-both "files of the bottom and the top layer are seen"
-r=0; has upper || r=1; has lower && r=1
-chk layers-order "the top layer shadows the bottom one"
-r=0; has no-gone || r=1; has new.txt || r=1; has old.txt && r=1
-chk whiteouts "a whiteout hides a lower file, an opaque dir hides the lower dir"
-has 'cwd=/app var=fromimage'; r=$?
-chk image-defaults "the image's cwd and env apply"
-r=0; has new || r=1; has more || r=1
-chk upper-writes "the guest writes to its root"
-find "$L" -printf '%p %s %m\n' | sort > "$T/after"
-r=0
-cmp -s "$T/before" "$T/after" || r=1
-[ -z "$(find "$L" -name new.txt -path '*/new.txt' ! -path '*/odir/*')" ] || r=1
-chk layers-untouched "no write reached a layer"
 
 # an initrd without the module: the guest says so instead of a bare mount error
 make -s -C "$ROOT" initrd JUNO_QEMU_MODULES="$T/none" > "$T/make2.out" 2>&1
@@ -96,5 +127,10 @@ else
 	bad no-module "rc=$r: $(tail -c 300 "$T/out2" | tr '\n' ' ')"
 fi
 make -s -C "$ROOT" initrd ${JUNO_QEMU_MODULES:+JUNO_QEMU_MODULES=$JUNO_QEMU_MODULES} > /dev/null 2>&1
+
+# image rm takes the cache of the layers it removes
+"$JUNO" image rm demo > /dev/null 2>&1
+[ -z "$(ls -A "$Q" 2>/dev/null)" ]; r=$?
+chk rm-sqfs "image rm removes the layers' squashfs"
 
 summary qemu_image.sh

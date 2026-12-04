@@ -61,6 +61,15 @@ exec /bin/true" ]; then
 else
 	bad check-overlay-root "rc=$r out='$out'"
 fi
+# the cached variant: each layer a squashfs disk, in drive order
+printf 'root=overlay:2:blk\nargv=/bin/true\n' > "$T/ovlb"
+out=$("$QINIT" --check "$T/ovlb" 2>/dev/null); r=$?
+if [ $r -eq 0 ] && [ "$out" = "root overlay /dev/vda:/dev/vdb squashfs upper tmpfs
+exec /bin/true" ]; then
+	ok check-overlay-blk "plan: root overlay /dev/vda:/dev/vdb squashfs upper tmpfs"
+else
+	bad check-overlay-blk "rc=$r out='$out'"
+fi
 
 # --- 2. every error: exit 2 and "qinit: line N: MESSAGE" on stderr ---------------------------
 errcheck() {
@@ -80,6 +89,8 @@ errcheck no-argv "qinit: line 3: missing argv" 'net=none\ntmpfs=/tmp\n'
 errcheck mount-fields "qinit: line 2: mount must be TAG:DST:ro|rw" 'argv=/bin/true\nmount=data\n'
 errcheck overlay-zero "qinit: line 1: overlay layer count must be 1..64, got '0'" 'root=overlay:0\nargv=/bin/true\n'
 errcheck overlay-word "qinit: line 1: overlay layer count must be 1..64, got 'x'" 'root=overlay:x\nargv=/bin/true\n'
+errcheck overlay-kind "qinit: line 1: overlay layers must be shares or blk, got 'nbd'" 'root=overlay:1:nbd\nargv=/bin/true\n'
+errcheck overlay-blk-many "qinit: line 1: overlay layer count must be 1..26, got '27'" 'root=overlay:27:blk\nargv=/bin/true\n'
 errcheck bad-mode "qinit: line 1: mode must be ro or rw, got 'bad'" 'root=root:bad\nargv=/bin/true\n'
 
 # --- 3. make initrd: the image holds the init and the skeleton -------------------------------

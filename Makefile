@@ -47,21 +47,25 @@ build/juno-qinit: tools/qinit.c src/qexec.h
 # the guest initrd: /init is qinit, the rest is the skeleton the guest mounts on
 initrd: build/juno-initrd.img
 
-# image roots need overlayfs: overlay.ko of the guest kernel is taken from JUNO_QEMU_MODULES
+# image roots need overlayfs, cached layers virtio_blk and squashfs: the guest kernel's
+# modules are taken from JUNO_QEMU_MODULES
 JUNO_QEMU_MODULES ?= /lib/modules/$(shell uname -r)
+JUNO_QEMU_KO = fs/overlayfs/overlay drivers/block/virtio_blk fs/squashfs/squashfs
 
 build/juno-initrd.img: build/juno-qinit FORCE
 	rm -rf build/initrd.d
 	mkdir -p build/initrd.d/dev build/initrd.d/proc build/initrd.d/sys build/initrd.d/cfg build/initrd.d/newroot build/initrd.d/lib/modules
 	install -m 755 build/juno-qinit build/initrd.d/init
-	@ko=$$(ls "$(JUNO_QEMU_MODULES)"/kernel/fs/overlayfs/overlay.ko* 2>/dev/null | head -1); \
+	@for m in $(JUNO_QEMU_KO); do \
+	n=$${m##*/}; d=build/initrd.d/lib/modules/$$n.ko; \
+	ko=$$(ls "$(JUNO_QEMU_MODULES)"/kernel/$$m.ko* 2>/dev/null | head -1); \
 	case "$$ko" in \
-	"") echo "juno: no overlay.ko under $(JUNO_QEMU_MODULES): image roots will not boot (set JUNO_QEMU_MODULES)";; \
-	*.xz) xz -dc "$$ko" > build/initrd.d/lib/modules/overlay.ko;; \
-	*.zst) zstd -qdc "$$ko" > build/initrd.d/lib/modules/overlay.ko;; \
-	*.gz) gzip -dc "$$ko" > build/initrd.d/lib/modules/overlay.ko;; \
-	*) cp "$$ko" build/initrd.d/lib/modules/overlay.ko;; \
-	esac
+	"") echo "juno: no $$n.ko under $(JUNO_QEMU_MODULES): image roots may not boot (set JUNO_QEMU_MODULES)";; \
+	*.xz) xz -dc "$$ko" > $$d;; \
+	*.zst) zstd -qdc "$$ko" > $$d;; \
+	*.gz) gzip -dc "$$ko" > $$d;; \
+	*) cp "$$ko" $$d;; \
+	esac; done
 	(cd build/initrd.d && find . | cpio -o -H newc --quiet) | gzip -n > $@
 
 build/juno: tools/juno.c build/libjuno.a

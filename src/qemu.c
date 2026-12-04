@@ -32,6 +32,7 @@
 
 const char *const juno_qemu_keys[QO_MAX] = {
 	"qemu.arch", "qemu.machine", "qemu.kernel", "qemu.initrd", "qemu.image", "qemu.share", "qemu.cpus",
+	"qemu.image-cache",
 };
 
 #define DEFAULT_MEM_MIB 512
@@ -59,6 +60,9 @@ int juno_qemu_set_opt(juno_spec *spec, int which, const char *value)
 		break;
 	case QO_SHARE:
 		ok = !strcmp(value, "virtiofs") || !strcmp(value, "9p");
+		break;
+	case QO_IMAGE_CACHE:
+		ok = !strcmp(value, "on") || !strcmp(value, "off");
 		break;
 	case QO_CPUS: {
 		uint64_t n;
@@ -257,6 +261,41 @@ static const char *host_arch(void)
 
 struct share { const char *path; bool ro, xattr; char tag[16]; };
 
+/* a real boot builds the squashfs cache; a dry run only names it */
+static bool sqfs_build;
+
+/* The image layers as cached squashfs disks, top first: false (and a note when a build failed)
+ * means the layers go as shares. */
+static bool layer_disks(const juno_spec *s, const struct juno_image *img, char ***out)
+{
+#ifdef _WIN32
+	(void)s; (void)img; (void)out;
+	return false;
+#else
+	const char *cache = opt(s, QO_IMAGE_CACHE, "on");
+	char **v, path[4096];
+
+	if (!img->nlayers || !strcmp(cache, "off") || !juno_image_sqfs_tool())
+		return false;
+	if (!(v = calloc((size_t)img->nlayers, sizeof *v)))
+		return false;
+	for (int i = 0; i < img->nlayers; i++) {
+		int rc = juno_image_sqfs(img->layers[i], path, sizeof path, sqfs_build);
+
+		if (rc || !plain_path(path) || !(v[i] = strdup(path))) {
+			if (rc && sqfs_build)
+				fprintf(stderr, "juno: squashfs cache: %s; using layer shares\n", rc == -EIO ? juno_error() : strerror(-rc));
+			while (i >= 0)
+				free(v[i--]);
+			free(v);
+			return false;
+		}
+	}
+	*out = v;
+	return true;
+#endif
+}
+
 /* The command lines of one boot. ACCELS are the -accel options in try order: the
  * Linux backend passes kvm then tcg (qemu_dry_run below), the Windows backend
  * whpx then tcg (src/win/qemu_win.c). Everything else is host neutral. */
@@ -272,6 +311,8 @@ int juno_qemu_dry_run(const juno_spec *s, FILE *out, const char *const *accels)
 	bool root_ro = true;
 	uint64_t mib = DEFAULT_MEM_MIB;
 	struct juno_image img = { 0 };
+	char **disks = NULL;
+	int nlayer_sh;
 	char *const *argv = s->argv;
 	const char *cwd = s->cwd;
 	int rc;
@@ -306,6 +347,7 @@ int juno_qemu_dry_run(const juno_spec *s, FILE *out, const char *const *accels)
 			mib = MIN_MEM_MIB;
 	}
 
+	nlayer_sh = layer_disks(s, &img, &disks) ? 0 : img.nlayers;
 	sh = calloc((size_t)s->nmounts + (size_t)img.nlayers + 2, sizeof *sh);
 	if (!sh) {
 		juno_image_free(&img);
@@ -316,7 +358,7 @@ int juno_qemu_dry_run(const juno_spec *s, FILE *out, const char *const *accels)
 	sh[nsh].path = "@RUN@/cfg";
 	sh[nsh].ro = true;
 	nsh++;
-	for (int i = 0; i < img.nlayers; i++) {
+	for (int i = 0; i < nlayer_sh; i++) {
 		sh[nsh].path = img.layers[i];
 		sh[nsh].ro = sh[nsh].xattr = true;
 		snprintf(sh[nsh++].tag, sizeof sh->tag, "l%d", i);
@@ -406,6 +448,12 @@ int juno_qemu_dry_run(const juno_spec *s, FILE *out, const char *const *accels)
 		out_arg(out, "-device");
 		out_arg(out, "virtio-blk-%s,drive=root", bus);
 	}
+	for (int i = 0; disks && i < img.nlayers; i++) {
+		out_arg(out, "-drive");
+		out_arg(out, "file=%s,if=none,id=l%d,format=raw,readonly=on", disks[i], i);
+		out_arg(out, "-device");
+		out_arg(out, "virtio-blk-%s,drive=l%d", bus, i);
+	}
 	for (int i = 0; i < nsh; i++) {
 		if (virtiofs) {
 			out_arg(out, "-chardev");
@@ -465,7 +513,7 @@ int juno_qemu_dry_run(const juno_spec *s, FILE *out, const char *const *accels)
 	if (image)
 		out_arg(out, "root=blk:/dev/vda:rw");
 	else if (img.nlayers)
-		out_arg(out, "root=overlay:%d", img.nlayers);
+		out_arg(out, "root=overlay:%d%s", img.nlayers, disks ? ":blk" : "");
 	else
 		out_arg(out, "root=root:%s", root_ro ? "ro" : "rw");
 	for (int i = 0; i < nsh; i++) {
@@ -486,6 +534,9 @@ int juno_qemu_dry_run(const juno_spec *s, FILE *out, const char *const *accels)
 	for (char *const *a = argv; *a; a++)
 		out_arg(out, "argv=%s", *a);
 	free(sh);
+	for (int i = 0; disks && i < img.nlayers; i++)
+		free(disks[i]);
+	free(disks);
 	juno_image_free(&img);
 	return 0;
 }
@@ -625,7 +676,9 @@ static int qemu_commands(const juno_spec *s, char **text)
 
 	if (!mem)
 		return -errno;
+	sqfs_build = true;
 	rc = juno_qemu_dry_run(s, mem, access("/dev/kvm", R_OK | W_OK) == 0 ? kvm : tcg);
+	sqfs_build = false;
 	if (fclose(mem) && !rc) {
 		rc = -errno;
 		juno_seterr("qemu backend: command lines: %s", strerror(-rc));

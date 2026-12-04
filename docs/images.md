@@ -32,7 +32,9 @@ A digest mismatch refuses the whole import; nothing is recorded and no new layer
 - `names/NAME.json`: `name`, `format` (`docker`, `oci`, `rootfs`), `digest` (the config, or the rootfs tar),
   `layers` (bottom first), and from the image config `env`, `cwd`, `entrypoint`, `cmd`, `user`.
 
-`image rm` removes the name, then every one of its layers that no other name uses. The store is locked with
+- `sqfs/sha256-HEX.sqfs`: the qemu backend's squashfs of a layer (docs/backends.md), made on first boot.
+
+`image rm` removes the name, then every one of its layers that no other name uses, with its squashfs. The store is locked with
 `flock` on `images/.lock` during import and rm.
 
 Names: up to 128 characters from letters, digits and `. _ : -`, starting with a letter or digit, no `..`
