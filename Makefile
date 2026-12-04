@@ -10,7 +10,7 @@ LDFLAGS := -Wl,-z,relro,-z,now,-z,noexecstack
 SRCS    := src/spec.c src/error.c src/backend.c src/qemu.c src/probe.c src/specfile.c src/json.c src/ctl.c src/supervisor.c \
            src/ns/start.c src/ns/root.c src/ns/dev.c src/ns/idmap.c src/ns/init.c \
            src/ns/harden.c src/ns/seccomp.c src/ns/landlock.c src/ns/cgroup.c \
-           src/ns/net.c src/ns/fwd.c src/ns/exec.c src/ns/safe.c src/ns/pasta.c src/ns/egress.c src/ns/proxy.c src/ns/route.c src/secret.c src/preset.c src/up.c src/policy.c src/snapshot.c src/delegate.c src/bclient.c
+           src/ns/net.c src/ns/fwd.c src/ns/exec.c src/ns/safe.c src/ns/pasta.c src/ns/egress.c src/ns/proxy.c src/ns/route.c src/secret.c src/preset.c src/up.c src/policy.c src/snapshot.c src/delegate.c src/bclient.c src/imgtar.c
 OBJS    := $(SRCS:%.c=build/%.o)
 
 # DIVERSITY=1: a seeded function and data layout per build (xdlinker); the
@@ -20,9 +20,9 @@ ifeq ($(DIVERSITY),1)
 CC := $(XDLINKER_BIN)/xdlinker-cc
 endif
 
-all: build/libjuno.a build/libjuno.so.0.1.0 build/juno build/juno-init build/juno-qinit build/api_test build/so_test build/json_fuzz build/juno_helper build/juno_helper32
+all: build/libjuno.a build/libjuno.so.0.1.0 build/juno build/juno-init build/juno-qinit build/api_test build/so_test build/json_fuzz build/juno_helper build/juno_helper32 build/imgtar_drv
 
-build/%.o: %.c src/internal.h src/json.h src/ns/ns.h include/juno.h src/ns/sc_names.inc
+build/%.o: %.c src/image.h src/internal.h src/json.h src/ns/ns.h include/juno.h src/ns/sc_names.inc
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
 
@@ -63,6 +63,9 @@ build/api_test: tests/api_test.c build/libjuno.a
 build/so_test: tests/so_test.c build/libjuno.so.0.1.0
 	$(CC) $(CFLAGS) $< -Lbuild -ljuno -Wl,-rpath,'$$ORIGIN' $(LDFLAGS) -o $@
 
+build/imgtar_drv: tests/imgtar_drv.c build/libjuno.a
+	$(CC) $(CFLAGS) $< build/libjuno.a $(LDFLAGS) -o $@
+
 build/json_fuzz: tests/json_fuzz.c src/json.c src/json.h
 	$(CC) $(CFLAGS) tests/json_fuzz.c src/json.c $(LDFLAGS) -o $@
 
@@ -79,7 +82,7 @@ test: all
 	@export JUNO_TEST_TMP=$$(mktemp -d /tmp/juno-make.XXXXXX); rc=0; \
 	bash tests/run.sh || rc=1; bash tests/shconf.sh || rc=1; ./build/json_fuzz || rc=1; ./build/api_test || rc=1; bash tests/cgroup.sh || rc=1; \
 	bash tests/trial_agent.sh || rc=1; bash tests/trial_mail.sh || rc=1; bash tests/install_test.sh || rc=1; \
-	bash tests/adversarial.sh || rc=1; bash tests/events.sh || rc=1; bash tests/policy.sh || rc=1; bash tests/mask.sh || rc=1; bash tests/secrets.sh || rc=1; bash tests/snapshot.sh || rc=1; bash tests/cow.sh || rc=1; bash tests/sh.sh || rc=1; bash tests/delegate.sh || rc=1; bash tests/disk.sh || rc=1; bash tests/qemu_dryrun.sh || rc=1; bash tests/qemu_boot.sh || rc=1; bash tests/qemu_exec.sh || rc=1; bash tests/qinit_test.sh || rc=1; bash tests/backends.sh || rc=1; bash tests/apparmor.sh || rc=1; $(MAKE) -s test-go || rc=1; \
+	bash tests/adversarial.sh || rc=1; bash tests/events.sh || rc=1; bash tests/policy.sh || rc=1; bash tests/mask.sh || rc=1; bash tests/secrets.sh || rc=1; bash tests/snapshot.sh || rc=1; bash tests/cow.sh || rc=1; bash tests/sh.sh || rc=1; bash tests/delegate.sh || rc=1; bash tests/disk.sh || rc=1; bash tests/qemu_dryrun.sh || rc=1; bash tests/qemu_boot.sh || rc=1; bash tests/qemu_exec.sh || rc=1; bash tests/qinit_test.sh || rc=1; bash tests/backends.sh || rc=1; bash tests/apparmor.sh || rc=1; bash tests/imgtar.sh || rc=1; $(MAKE) -s test-go || rc=1; \
 	$(MAKE) -s check-tmp || rc=1; exit $$rc
 
 # Go client tests (stdlib only); JUNO_BIN picks the juno binary under test. SKIP without a go toolchain.
