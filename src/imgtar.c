@@ -518,6 +518,10 @@ static int pax(struct tx *t, uint64_t size, char **path, char **link, uint64_t *
 				r = fail(t, ENAMETOOLONG, "tar: pax %s too long", rec);
 				break;
 			}
+			if (!strncmp(rec, "GNU.sparse.", 11)) {
+				r = fail(t, ENOTSUP, "tar: sparse entry (pax %s) not supported", rec);
+				break;
+			}
 			if (!strcmp(rec, "path")) {
 				free(*path);
 				*path = strdup(eq);
@@ -617,6 +621,9 @@ static int run(struct tx *t)
 			if ((r = longname(t, size, &xlink)))
 				goto out;
 			continue;
+		case 'S':
+			r = fail(t, ENOTSUP, "tar: GNU sparse entry not supported");
+			goto out;
 		}
 		if (has_xsize)
 			size = xsize;
@@ -682,6 +689,9 @@ static pid_t decompressor(int in, const char *compress, int *out)
 	if (pid == 0) {
 		if (dup2(in, 0) < 0 || dup2(p[1], 1) < 0)
 			_exit(126);
+		if (syscall(SYS_close_range, 3U, ~0U, 0U) < 0)
+			for (int fd = 3; fd < 1024; fd++)
+				close(fd);
 		execlp(compress, compress, "-dc", (char *)NULL);
 		_exit(127);
 	}

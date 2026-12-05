@@ -64,6 +64,16 @@ elif kind == "wh":
     add("d/fresh", data=b"f")
     add("e/.wh.gone")
     add(".wh.sub")
+elif kind == "sparsepax":
+    t.format = tarfile.PAX_FORMAT
+    i = tarfile.TarInfo("sp"); i.size = 1
+    i.pax_headers = {"GNU.sparse.major": "1", "GNU.sparse.minor": "0", "GNU.sparse.realsize": "4096"}
+    t.addfile(i, io.BytesIO(b"x"))
+elif kind == "sparsegnu":
+    i = tarfile.TarInfo("sp"); i.size = 1
+    b = bytearray(i.tobuf(tarfile.GNU_FORMAT)); b[156] = ord("S"); b[148:156] = b" " * 8
+    b[148:155] = b"%06o\0" % sum(b[:512]); t.fileobj.write(bytes(b)); t.offset += 512
+    t.fileobj.write(b"x" + b"\0" * 511); t.offset += 512
 elif kind == "whfirst":
     add("x/.wh.p")
     add("x/.wh..wh..opq")
@@ -137,6 +147,21 @@ r=$?; chk imgtar-devices "device and fifo entries skipped and noted ($(cat "$T/d
 mk suid; ext suid
 [ $? = 0 ] && [ "$(stat -c %a "$T/r.suid/suid")" = 755 ] && [ "$(stat -c %a "$T/r.suid/sticky")" = 777 ]
 r=$?; chk imgtar-setuid "setuid, setgid and sticky bits dropped"
+
+for k in sparsepax sparsegnu; do
+	mk $k; ext $k
+	[ $? != 0 ] && grep -q 'sparse' "$T/$k.out" && [ ! -e "$T/r.$k/sp" ]
+	r=$?; chk imgtar-$k "$k entry refused with a clear error ($(cat "$T/$k.out"))"
+done
+if command -v gzip >/dev/null; then
+	FB=$T/fakebin; mkdir -p "$FB"
+	printf '#!/bin/sh\n[ -e /proc/$$/fd/9 ] && echo leaked > %s/fdleak\nexec %s "$@"\n' "$T" "$(command -v gzip)" > "$FB/gzip"
+	chmod +x "$FB/gzip"; rm -f "$T/fdleak"
+	gzip -c < "$T/normal.tar" > "$T/fd.tar.gz"; rm -rf "$T/r.fd"; mkdir -p "$T/r.fd"
+	PATH=$FB:$PATH "$DRV" "$T/r.fd" gzip < "$T/fd.tar.gz" > "$T/fd.out" 2>&1 9<"$T/normal.tar"; rc=$?
+	[ $rc = 0 ] && [ ! -e "$T/fdleak" ]
+	r=$?; chk imgtar-decompressor-fds "decompressor child inherits no stray fds ($(cat "$T/fd.out"))"
+fi
 
 # whiteouts: lower layer L, this layer on top, read through a rootless userxattr overlay
 L=$T/lower; mkdir -p "$L/d" "$L/e" "$L/sub"

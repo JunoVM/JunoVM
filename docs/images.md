@@ -20,6 +20,8 @@ juno image rm NAME
   manifest, config and every layer are checked against their sha256 digest.
 - Any other tar, plain or gzip/xz/zstd compressed, is imported as a one-layer rootfs.
 
+Layers with GNU or pax sparse entries are refused. Decompressors (`gzip`, `xz`, `zstd` from `PATH`) run with only stdin and stdout open.
+
 A digest mismatch refuses the whole import; nothing is recorded and no new layer is kept.
 
 ## Store
