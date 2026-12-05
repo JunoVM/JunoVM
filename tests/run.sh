@@ -345,8 +345,14 @@ mode=$(stat -c %a "$RT/c1/sock"); dmode=$(stat -c %a "$DT/c1")
 s0=$(date +%s%N); "$JUNO" stop c1 --time 5; rc=$?; el=$(( ($(date +%s%N) - s0) / 1000000 ))
 [ $rc -eq 0 ] && [ ! -e "$RT/c1" ] && ! psl | grep -q '^c1 ' && [ -s "$DT/c1/log" ] && [ $el -lt 4000 ]
 r=$?; chk stop-clean "stop rc=$rc in ${el}ms, runtime state gone, log kept; status: $("$JUNO" status c1 | tr '\n' ' ')"
-"$JUNO" stop c1 2>/dev/null; rc=$?
-[ $rc -ne 0 ]; r=$?; chk stop-twice-fails "stopping a stopped cell fails (rc=$rc)"
+"$JUNO" stop c1 2>"$T/e.err"; rc=$?
+[ $rc -eq 0 ] && [ ! -s "$T/e.err" ]; r=$?; chk stop-twice-ok "stopping a stopped cell succeeds quietly (rc=$rc $(cat "$T/e.err"))"
+named cexit -d -- true >/dev/null 2>&1; waitfor '! psl | grep -q "^cexit "' 5
+"$JUNO" stop cexit; rc=$?
+[ $rc -eq 0 ]; r=$?; chk stop-exited-ok "stop of a cell whose command already exited succeeds (rc=$rc)"
+"$JUNO" rm -f cexit >/dev/null 2>&1
+"$JUNO" stop nosuchcell 2>/dev/null; rc=$?
+[ $rc -ne 0 ]; r=$?; chk stop-unknown-fails "stop of an unknown cell fails (rc=$rc)"
 
 named g1 -d -- sh -c 'trap "" TERM; while :; do sleep 1; done'
 s0=$(date +%s%N); "$JUNO" stop g1 --time 1; rc=$?; el=$(( ($(date +%s%N) - s0) / 1000000 ))

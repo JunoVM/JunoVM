@@ -960,6 +960,16 @@ static int wait_gone(const char *name, int ms)
 	return 0;
 }
 
+/* a named cell with a data dir: it exists even when nothing runs */
+static bool cell_known(const char *name)
+{
+	char runtime_dir[PATH_BUF], data_dir[PATH_BUF];
+	struct stat st;
+
+	return juno_valid_name(name) && juno_dirs(name, runtime_dir, data_dir, sizeof runtime_dir) >= 0 &&
+	       stat(data_dir, &st) == 0 && S_ISDIR(st.st_mode);
+}
+
 int juno_cell_stop(const char *name, int grace_s)
 {
 	char extra[48];
@@ -967,7 +977,10 @@ int juno_cell_stop(const char *name, int grace_s)
 
 	snprintf(extra, sizeof extra, ",\"grace_ms\":%u", grace_s * 1000u);
 	rc = call_named(name, "stop", extra, NULL);
-
+	if (rc == -ESRCH && !broker_path() && cell_known(name)) {	/* already stopped: nothing to do */
+		juno_seterr("%s", "");
+		return 0;
+	}
 	if (rc < 0 || broker_path())	/* the sub-broker waits itself */
 		return rc;
 	return wait_gone(name, grace_s * 1000 + 5000);

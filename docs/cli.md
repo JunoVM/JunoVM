@@ -14,7 +14,7 @@
 | `juno ps` | List named cells: name, state, pid, uptime in seconds, restarts. Stale entries are removed. |
 | `juno status NAME` | Print the supervisor's status (`state`, `pid`, `supervisor`, `started`, `restarts`, `exit`); for a finished cell the last exit. |
 | `juno exec [-t] [--user U[:G]] NAME -- cmd [args]` | Run a command inside a named cell, using your stdio. `-t` allocates a pty. `--user` needs a cell started with `--idmap full`, or the same user as the cell's own `--user`; a cell started with `--user` can be entered. |
-| `juno stop NAME [--time S]` | SIGTERM, then SIGKILL after S seconds (default 10), wait for the supervisor to finish. |
+| `juno stop NAME [--time S]` | SIGTERM, then SIGKILL after S seconds (default 10), wait for the supervisor to finish. A cell that already stopped or exited succeeds; an unknown name fails. |
 | `juno kill NAME [SIG]` | Signal the cell's init (default TERM). Names: HUP INT QUIT KILL USR1 USR2 TERM CONT STOP, or a number. |
 | `juno logs [-f] NAME` | Print the cell's log (`NAME -f` also works); `-f` follows while it runs. The log is capped (see `--log-max`) with one rotation to `log.1`. |
 | `juno rm [-f] NAME` | Remove state and data of a stopped cell; `-f` stops a running one first. |
