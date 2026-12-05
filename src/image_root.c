@@ -19,7 +19,7 @@ static int has_env(const juno_spec *spec, const char *kv)
 	return 0;
 }
 
-static int is_root_user(const char *user)
+int juno_image_user_is_root(const char *user)
 {
 	return !user || !*user || !strcmp(user, "root") || !strcmp(user, "0") ||
 	       !strcmp(user, "0:0") || !strcmp(user, "root:root");
@@ -40,13 +40,31 @@ int juno_image_expand(const juno_spec *spec, juno_spec **out, char **tmp_upper)
 			juno_seterr("root = image:%s: %s", spec->image, strerror(-rc));
 		return rc;
 	}
-	if (!is_root_user(img.user))
-		fprintf(stderr, "juno: image %s: user '%s' is not applied yet, the command runs as the cell's user\n",
-			spec->image, img.user);
 	s = juno_spec_dup(spec);
 	if (!s) {
 		juno_image_free(&img);
 		return -ENOMEM;
+	}
+	/* the image's user becomes the spec's userspec: an explicit userspec (or user) wins,
+	 * else it needs a full idmap to run as somebody else, and cannot keep capabilities */
+	if (!juno_image_user_is_root(img.user) && !s->userspec[0] && !s->user_set) {
+		const char *key = s->keepcaps ? "keep-cap" : s->mount_ok ? "mount" :
+				  s->nesting ? "nesting" : NULL;
+		char why[200];
+
+		if (key) {
+			juno_seterr("image %s: image user %s conflicts with %s; set userspec = 0 to run as root",
+				    spec->image, img.user, key);
+			rc = -EINVAL;
+			goto fail;
+		}
+		if (juno_idmap_full_available(why, sizeof why)) {
+			snprintf(s->userspec, sizeof s->userspec, "%s", img.user);
+			s->idmap_full = true;
+		} else {
+			fprintf(stderr, "juno: image %s: user %s needs a subuid range (idmap = full), "
+				"running as the cell user\n", spec->image, img.user);
+		}
 	}
 	if (!s->root_path) {	/* an unnamed cell: a temporary upper, removed with the cell */
 		const char *tmp = getenv("TMPDIR");

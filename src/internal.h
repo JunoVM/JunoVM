@@ -260,6 +260,8 @@ int juno_rm_tree(const char *path);
 /* image_root.c: root = image:NAME as an overlay spec; *tmp_upper is set for an unnamed cell */
 int juno_image_name_ok(const char *name);
 int juno_image_expand(const juno_spec *spec, juno_spec **out, char **tmp_upper);
+/* an image USER that is root or absent: nothing to apply */
+int juno_image_user_is_root(const char *user);
 /* snapshot.c: refuse removing a cell whose snapshots a fork still uses (-EBUSY) */
 int juno_snapshot_busy(const char *name);
 int juno_cell_running(const char *name);

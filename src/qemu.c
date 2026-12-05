@@ -319,6 +319,31 @@ static bool layer_disks(const juno_spec *s, const struct juno_image *img, char *
 static void host_cell_section(const juno_spec *s, FILE *out, const struct share *sh, int nsh,
 			      const struct juno_image *img, char **disks);
 
+/* The image's user as ids for the guest's uid=/gid= lines: the same resolver a spec's userspec
+ * gets, run against the image's layers top first. Root or absent: no ids. */
+static int image_user_ids(const juno_spec *s, const struct juno_image *img, int *uid, int *gid)
+{
+	struct juno_runas r;
+	juno_spec tmp;
+	int rc;
+
+	*uid = *gid = 0;
+	if (juno_image_user_is_root(img->user))
+		return 0;
+	tmp = *s;
+	tmp.root_kind = JUNO_ROOT_OVERLAY;	/* in the image's layers, not in a root of its own */
+	tmp.root_path = NULL;
+	tmp.layers = img->layers;
+	tmp.nlayers = img->nlayers;
+	tmp.groups[0] = 0;
+	snprintf(tmp.userspec, sizeof tmp.userspec, "%s", img->user);
+	if ((rc = juno_resolve_runas(&tmp, &r)))
+		return rc;
+	*uid = r.uid;
+	*gid = r.gid;
+	return 0;
+}
+
 /* HOSTED: qemu and its share daemons run in an ns cell (qemu.host-cell, the Linux host only):
  * the host / share is bound at /.juno-host there, qemu sandboxes itself and a "# host cell"
  * section describes that cell. */
@@ -338,6 +363,7 @@ static int qemu_gen(const juno_spec *s, FILE *out, const char *const *accels, bo
 	int nlayer_sh;
 	char *const *argv = s->argv;
 	const char *cwd = s->cwd;
+	int uid = 0, gid = 0;
 	int rc;
 
 	if (!s->qemu_opt[QO_KERNEL] || !s->qemu_opt[QO_INITRD]) {
@@ -354,6 +380,10 @@ static int qemu_gen(const juno_spec *s, FILE *out, const char *const *accels, bo
 				juno_image_free(&img);
 				return -EINVAL;
 			}
+		if ((rc = image_user_ids(s, &img, &uid, &gid))) {
+			juno_image_free(&img);
+			return rc;
+		}
 		if ((!argv || !argv[0]) && img.nargv)
 			argv = img.argv;
 		if (!cwd)
@@ -564,6 +594,11 @@ static int qemu_gen(const juno_spec *s, FILE *out, const char *const *accels, bo
 			out_arg(out, "env=%s", img.env[i]);
 	for (int i = 0; i < s->nenv; i++)
 		out_arg(out, "env=%s", s->env[i]);
+	/* the image's user, resolved on the host: the guest init drops the payload to it */
+	if (uid || gid) {
+		out_arg(out, "uid=%d", uid);
+		out_arg(out, "gid=%d", gid);
+	}
 	for (char *const *a = argv; *a; a++)
 		out_arg(out, "argv=%s", *a);
 	if (hosted)

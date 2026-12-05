@@ -13,6 +13,15 @@ LA=sha256-$(printf 'a%.0s' $(seq 64))
 mkdir -p "$I/names" "$I/layers/$LB" "$I/layers/$LA"
 printf '{"name":"demo","format":"oci","digest":"","layers":["%s","%s"],"env":["PATH=/usr/bin:/bin","FOO=img"],"cwd":"/app","entrypoint":["/bin/app"],"cmd":["--serve"],"user":""}' \
 	"$LB" "$LA" > "$I/names/demo.json"
+# an image with a user: its layers hold the /etc/passwd that resolves the name, the top layer
+# (stored last, resolved first) has the final say, so the cfg gets uid= and gid=
+printf '{"name":"userdemo","format":"oci","digest":"","layers":["%s","%s"],"env":["PATH=/usr/bin:/bin"],"cwd":"/app","entrypoint":["/bin/true"],"cmd":[],"user":"nobody"}' \
+	"$LB" "$LA" > "$I/names/userdemo.json"
+mkdir -p "$I/layers/$LB/etc" "$I/layers/$LA/etc"
+printf 'root:x:0:0:root:/root:/bin/sh\nnobody:x:111:111:nobody:/nonexistent:/usr/sbin/nologin\n' \
+	> "$I/layers/$LB/etc/passwd"
+printf 'root:x:0:0:root:/root:/bin/sh\nnobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin\n' \
+	> "$I/layers/$LA/etc/passwd"
 
 # mksquashfs on PATH picks the squashfs layer cache: a stub for *-sqfs and *-nocache, none elsewhere
 mkdir -p "$T/nosq" "$T/sq"

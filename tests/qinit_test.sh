@@ -86,6 +86,13 @@ out=$("$QINIT" --check "$T/inner-off" 2>/dev/null); r=$?
 [ $r -eq 0 ] && [ "$out" = "root root ro
 exec /bin/true" ]; r=$?
 chk check-inner-off "plan: inner=off adds no line"
+# uid=/gid=: the payload's user, right before exec
+printf 'uid=1000\ngid=1000\nargv=/bin/true\n' > "$T/user"
+out=$("$QINIT" --check "$T/user" 2>/dev/null); r=$?
+[ $r -eq 0 ] && [ "$out" = "root root ro
+user 1000:1000
+exec /bin/true" ]; r=$?
+chk check-user "plan: user 1000:1000"
 
 # --- 2. every error: exit 2 and "qinit: line N: MESSAGE" on stderr ---------------------------
 errcheck() {
@@ -109,6 +116,8 @@ errcheck overlay-kind "qinit: line 1: overlay layers must be shares or blk, got 
 errcheck overlay-blk-many "qinit: line 1: overlay layer count must be 1..26, got '27'" 'root=overlay:27:blk\nargv=/bin/true\n'
 errcheck bad-inner "qinit: line 1: inner must be ns or off, got 'yes'" 'inner=yes\nargv=/bin/true\n'
 errcheck bad-mode "qinit: line 1: mode must be ro or rw, got 'bad'" 'root=root:bad\nargv=/bin/true\n'
+errcheck bad-uid "qinit: line 1: uid must be a non-negative number, got 'x'" 'uid=x\nargv=/bin/true\n'
+errcheck bad-gid "qinit: line 1: gid must be a non-negative number, got '-1'" 'gid=-1\nargv=/bin/true\n'
 
 # --- 3. make initrd: the image holds the init and the skeleton -------------------------------
 make -s -C "$ROOT" initrd > "$T/make.out" 2>&1; r=$?

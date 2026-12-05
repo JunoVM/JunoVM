@@ -27,6 +27,9 @@ ldd "$BB" | awk '$1 ~ /^\// {print $1} $2 == "=>" && $3 ~ /^\// {print $3}' | wh
 done
 echo base > "$L1/etc/base"; echo old > "$L1/etc/over"; chmod 777 "$L1/work"
 echo top > "$L2/opt/top"; echo new > "$L2/etc/over"
+# the image user is a name resolved in these (the second image's USER is nobody)
+printf 'root:x:0:0:root:/root:/bin/sh\nnobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin\n' > "$L1/etc/passwd"
+printf 'root:x:0:\nnogroup:x:65534:\n' > "$L1/etc/group"
 # docker-save archive of the two layers; USER decides the second image
 mkimg() {
 	python3 - "$L1" "$L2" "$1" "$2" <<'EOF'
@@ -86,6 +89,20 @@ J --root image:bad/name -- true >/dev/null 2>&1; r=$((!$?)); chk image-bad-name 
 
 o=$(J --root image:nosuch -- true 2>&1); rc=$?
 [ $rc -ne 0 ] && echo "$o" | grep -q "nosuch.*not found"; r=$?; chk image-missing "missing image fails at start ($o)"
-o=$(J --root image:imguser -- true 2>&1); rc=$?
-[ $rc -eq 0 ] && echo "$o" | grep -q "user 'nobody' is not applied"; r=$?; chk image-user "a non-root image user gives a notice ($o)"
+# the image's user: applied as a userspec under idmap = full, refused where it cannot work,
+# and an explicit userspec (0) wins over it
+o=$(J --root image:imguser -- id -u 2>&1); rc=$?
+if [ $rc -eq 0 ] && [ "$o" = 65534 ]; then
+	ok image-user "the image user runs the payload ($o)"
+elif printf '%s' "$o" | grep -q "needs a subuid range"; then
+	skp image-user "idmap full is unavailable here: $(printf '%s' "$o" | grep -o 'needs a subuid range.*' | head -1)"
+else
+	bad image-user "rc=$rc: $(printf '%s' "$o" | tr '\n' ' ' | head -c 200)"
+fi
+o=$(J --root image:imguser --mount allow -- true 2>&1); rc=$?
+[ $rc -ne 0 ] && printf '%s' "$o" | grep -q "image user nobody conflicts with mount; set userspec = 0 to run as root"; r=$?
+chk image-user-conflict "mount = allow refuses the image user ($o)"
+o=$(J --root image:imguser --userspec 0 -- id -u 2>&1); rc=$?
+[ $rc -eq 0 ] && [ "$o" = 0 ] && ! printf '%s' "$o" | grep -q "needs a subuid range"; r=$?
+chk image-user-userspec "an explicit userspec = 0 wins over the image user ($o)"
 summary image_root.sh

@@ -55,6 +55,8 @@ struct mnt { char tag[64]; char dst[256]; int ro; };
 struct cfg {
 	int root_blk, root_ro, root_layers, layer_blk, pids_set, nmnt, ntmp, nenv, nargs;	/* root defaults to ro */
 	unsigned long pids;
+	unsigned long uid, gid;		/* the payload's user, from uid=/gid= */
+	int uid_set, gid_set;
 	char root_dev[128], share[16], hostname[256], cwd[256], net[8], tty[8], inner[8];
 	struct mnt mnts[MAX_MNT];
 	char tmps[MAX_TMP][256], envs[MAX_ENV][VALLEN], args[MAX_ARG][VALLEN];
@@ -188,6 +190,17 @@ static int parse_line(struct cfg *c, char *line, char *err, size_t n)
 		c->pids = v; c->pids_set = 1;
 		return 0;
 	}
+	if (!strcmp(key, "uid") || !strcmp(key, "gid")) {
+		char *end;
+		unsigned long v = strtoul(val, &end, 10);
+		int is_uid = key[0] == 'u';
+
+		if (!val[0] || *end || val[0] == '-' || v > 0xffffffffUL)
+			return errf(err, n, "%s must be a non-negative number, got '%s'", key, val);
+		if (is_uid) { c->uid = v; c->uid_set = 1; }
+		else { c->gid = v; c->gid_set = 1; }
+		return 0;
+	}
 	if (!strcmp(key, "mount")) return parse_mount(c, val, err, n);
 	if (!strcmp(key, "tmpfs")) {
 		if (val[0] != '/') return errf(err, n, "tmpfs destination must be an absolute path, got '%s'", val);
@@ -261,6 +274,7 @@ static void print_plan(const struct cfg *c)
 	else if (c->net[0]) printf("net %s\n", c->net);
 	for (int i = 0; i < c->nenv; i++) printf("env %s\n", c->envs[i]);
 	if (!strcmp(c->inner, "ns")) puts("inner ns user mount pid ipc uts");
+	if (c->uid_set || c->gid_set) printf("user %lu:%lu\n", c->uid, c->gid);
 	fputs("exec", stdout);
 	for (int i = 0; i < c->nargs; i++) printf(" %s", c->argv[i]);
 	putchar('\n');
@@ -572,6 +586,17 @@ static void __attribute__((noreturn)) cell_fail(const char *what)
 	_exit(126);
 }
 
+/* the payload's user (uid=/gid= of the cfg): guest root drops to it just before exec. With
+ * inner=ns the cell takes those ids as its own instead (enter_cell), where the one mapped id
+ * already makes the payload that user, root inside. */
+static int drop_user(void)
+{
+	if (setgroups(0, NULL) < 0) return -1;
+	if (setgid((gid_t)C.gid) < 0) return -1;
+	if (setuid((uid_t)C.uid) < 0) return -1;
+	return 0;
+}
+
 static void enter_cell(const char *cwd)
 {
 	struct stat st;
@@ -582,7 +607,10 @@ static void enter_cell(const char *cwd)
 	int status;
 
 	if (strcmp(C.inner, "ns")) return;
-	if (!stat(cwd[0] ? cwd : "/", &st) && st.st_uid) { uid = st.st_uid; gid = st.st_gid; }
+	if (C.uid_set && C.uid) {	/* the image's user owns the cell, never guest root */
+		uid = (uid_t)C.uid;
+		gid = (gid_t)C.gid;
+	} else if (!stat(cwd[0] ? cwd : "/", &st) && st.st_uid) { uid = st.st_uid; gid = st.st_gid; }
 	if (setgroups(0, NULL) < 0 || setresgid(gid, gid, gid) < 0 || setresuid(uid, uid, uid) < 0)
 		cell_fail("drop to the cell user");
 	prctl(PR_SET_DUMPABLE, 1, 0, 0, 0);	/* the id change cleared it: the id maps want it */
@@ -605,6 +633,18 @@ static void enter_cell(const char *cwd)
 	prctl(PR_SET_PDEATHSIG, SIGKILL, 0, 0, 0);
 	if (mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL) < 0) cell_fail("make / private");
 	if (mount("proc", "/proc", "proc", MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL) < 0) cell_fail("mount /proc");
+}
+
+/* the inner cell, the cwd and the user: what every exec (the payload and a command the host
+ * sends) does just before execvp */
+static void enter_and_drop(const char *cwd)
+{
+	enter_cell(cwd);
+	if (chdir(cwd[0] ? cwd : "/") < 0 && chdir("/") < 0) _exit(126);
+	if ((C.uid_set || C.gid_set) && strcmp(C.inner, "ns") && drop_user() < 0) {
+		fprintf(stderr, "qinit: user %lu:%lu: %s\n", C.uid, C.gid, strerror(errno));
+		_exit(126);
+	}
 }
 
 struct job { pid_t pid; int in, out, err; };
@@ -657,8 +697,7 @@ static void job_start(struct job *j, unsigned char *p, uint32_t n, int port)
 			setenv(kv, eq + 1, 1);
 		}
 		if (!getenv("PATH")) setenv("PATH", PATH_DEF, 1);
-		enter_cell(C.cwd);
-		if (chdir(C.cwd[0] ? C.cwd : "/") < 0 && chdir("/") < 0) _exit(126);
+		enter_and_drop(C.cwd);
 		execvp(argv[0], argv);
 		fprintf(stderr, "juno: exec %s: %s\n", argv[0], strerror(errno));
 		_exit(127);
@@ -813,8 +852,7 @@ static void run(void)
 			setenv(c->envs[i], eq + 1, 1);
 		}
 		if (!getenv("PATH")) setenv("PATH", PATH_DEF, 1);
-		enter_cell(c->cwd);
-		if (chdir(c->cwd[0] ? c->cwd : "/") < 0 && chdir("/") < 0) _exit(126);
+		enter_and_drop(c->cwd);
 		execvp(c->argv[0], c->argv);
 		_exit(127);
 	}
