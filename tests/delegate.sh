@@ -154,6 +154,31 @@ r=$?; chk parent-takes-children "stopping the parent stops its remaining childre
 [ $? -ne 0 ]
 r=$?; chk parent-rm "removing the parent removes its children"
 
+# --- a child on an image root with no argv takes the image's command -----------------------------------
+python3 -I - "$RF" "$T/dimg.tar" <<'EOF'
+import hashlib, io, json, sys, tarfile
+b = io.BytesIO()
+with tarfile.open(fileobj=b, mode="w") as t:
+    t.add(sys.argv[1], arcname=".")
+l = b.getvalue(); h = hashlib.sha256(l).hexdigest()
+cfg = json.dumps({"architecture": "amd64", "os": "linux", "config": {"Cmd": ["sleep", "100"]},
+    "rootfs": {"type": "layers", "diff_ids": ["sha256:" + h]}}).encode()
+c = hashlib.sha256(cfg).hexdigest()
+ents = [("manifest.json", json.dumps([{"Config": c + ".json", "Layers": [h + "/layer.tar"]}]).encode()),
+        (c + ".json", cfg), (h + "/layer.tar", l)]
+with tarfile.open(sys.argv[2], "w") as t:
+    for n, d in ents:
+        i = tarfile.TarInfo(n); i.size = len(d); t.addfile(i, io.BytesIO(d))
+EOF
+"$JUNO" image import "$T/dimg.tar" dimg >/dev/null 2>&1
+"$JUNO" run -d --name pim --spec "$(spec pim)" -- sleep 120 >/dev/null 2>&1
+waitfor "alive pim" 5
+out=$(inside pim "$K run -d --name a --root image:dimg" 2>&1)
+waitfor "alive pim.a" 5
+r=$?; chk image-default-argv "a child on root = image:NAME with no command runs the image's ($out)"
+"$JUNO" rm -f pim >/dev/null 2>&1
+"$JUNO" image rm dimg >/dev/null 2>&1
+
 # --- the same keys as command-line options ---------------------------------------------------------------
 "$JUNO" run -d --name opt --root "dir:$RF" --delegate --delegate-max-cells 1 --delegate-max-pids=64 -- sleep 120 >/dev/null 2>&1
 waitfor "alive opt" 5

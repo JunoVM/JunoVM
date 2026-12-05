@@ -4,6 +4,7 @@
  * its own host-side supervisor. A child is started by that supervisor, never by the cell, so the
  * cell never needs to create a namespace and cannot unmount its way out of the limits (docs/delegation.md). */
 #include "internal.h"
+#include "image.h"
 #include "json.h"
 #include "ns/ns.h"
 #include <arpa/inet.h>
@@ -377,6 +378,17 @@ static int build_child(const juno_spec *par, const char *pname, const char *full
 			rc = -EKEYREJECTED;
 		}
 		goto out;
+	}
+	if ((!c->argv || !c->argv[0]) && c->root_kind == JUNO_ROOT_IMAGE && c->image) {
+		struct juno_image img;	/* the image's argv is the default, as at juno_start */
+
+		if (!juno_image_resolve(c->image, &img)) {
+			if (img.nargv)
+				rc = juno_spec_set_argv(c, img.argv);
+			juno_image_free(&img);
+			if (rc)
+				goto out;
+		}
 	}
 	if (!c->argv || !c->argv[0]) {
 		juno_seterr("spec: no command given");
