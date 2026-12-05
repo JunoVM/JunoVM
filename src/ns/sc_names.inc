@@ -1,6 +1,15 @@
 /* Copyright 2026, Dario Casalinuovo.
  * SPDX-License-Identifier: LGPL-2.1-or-later */
 static const struct sc_name sc_names[] = {
+#ifdef __NR_syncfs
+	{ N(__NR_syncfs), "syncfs" },
+#endif
+#ifdef __NR_preadv2
+	{ N(__NR_preadv2), "preadv2" },
+#endif
+#ifdef __NR_pwritev2
+	{ N(__NR_pwritev2), "pwritev2" },
+#endif
 #ifdef __NR_io_uring_setup
 	{ N(__NR_io_uring_setup), "io_uring_setup" },
 #endif

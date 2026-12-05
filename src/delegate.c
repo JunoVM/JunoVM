@@ -108,7 +108,7 @@ static int denied(char *key, size_t kl, const char *k, const char *fmt, ...)
 
 /* --- supervisor side: what the cell is given --- */
 
-static int find_juno(char *out, size_t len)
+int juno_find_bin(char *out, size_t len)
 {
 	const char *e = getenv("JUNO_BIN");
 	char exe[PB], init[PB - 32], *slash;
@@ -146,7 +146,7 @@ int juno_deleg_prepare(juno_spec *s, const char *bsock)
 	char bin[PB];
 	int rc = juno_spec_add_mount(s, JUNO_MOUNT_BIND, bsock, JUNO_BROKER_PATH, JUNO_MNT_RO | JUNO_MNT_INTERNAL);
 
-	if (!rc && find_juno(bin, sizeof bin) == 0)
+	if (!rc && juno_find_bin(bin, sizeof bin) == 0)
 		rc = juno_spec_add_mount(s, JUNO_MOUNT_BIND, bin, JUNO_BROKER_BIN, JUNO_MNT_RO | JUNO_MNT_INTERNAL);
 	if (!rc)
 		rc = juno_spec_set_env(s, JUNO_BROKER_ENV, JUNO_BROKER_PATH);

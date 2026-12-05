@@ -1,0 +1,8 @@
+backend = qemu
+qemu.kernel = /boot/vmlinuz
+qemu.initrd = /boot/juno-initrd.img
+qemu.arch = x86_64
+qemu.host-cell = off
+net = nat
+publish = 10.0.0.5:2222:22
+argv = /bin/true

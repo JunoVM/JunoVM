@@ -4,7 +4,8 @@
 # qemu backend: a real boot behind JUNO_QEMU_BOOT=1, with a fake qemu and a fake virtiofsd at
 # the front of PATH. The supervisor has to start them from the dry run's own command lines,
 # carry the console out, take the exit code from JUNO-EXIT and remove the run directory.
-# Nothing here runs an emulator.
+# Nothing here runs an emulator. qemu.host-cell = off: the fakes write into $T, which a host cell
+# hides (tests/qemu_hostcell.sh boots through one).
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 umask 022
 export T
@@ -45,12 +46,12 @@ boot() {
 	local mode=$1; shift
 
 	FAKE_MODE=$mode JUNO_QEMU_BOOT=1 XDG_RUNTIME_DIR="$T/xdg" PATH="$B:/usr/bin:/bin" \
-		"$JUNO" run --backend qemu --qemu.kernel /bin/true --qemu.initrd /bin/true "$@" --quiet -- /bin/echo hi
+		"$JUNO" run --backend qemu --qemu.host-cell off --qemu.kernel /bin/true --qemu.initrd /bin/true "$@" --quiet -- /bin/echo hi
 }
 
 # a boot that never starts is an environment problem (no cell can start here), not a regression
 out=$(env -u JUNO_QEMU_BOOT XDG_RUNTIME_DIR="$T/xdg" PATH="$B:/usr/bin:/bin" \
-	"$JUNO" run --backend qemu --qemu.kernel /bin/true --qemu.initrd /bin/true --quiet -- /bin/echo hi 2>&1); r=$?
+	"$JUNO" run --backend qemu --qemu.host-cell off --qemu.kernel /bin/true --qemu.initrd /bin/true --quiet -- /bin/echo hi 2>&1); r=$?
 if [ $r -ne 0 ] && case $out in *"JUNO_QEMU_BOOT=1"*) true;; *) false;; esac; then
 	ok boot-refused "without JUNO_QEMU_BOOT=1: $(printf '%s\n' "$out" | head -1)"
 else

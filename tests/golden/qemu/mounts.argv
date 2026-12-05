@@ -8,7 +8,7 @@ virtiofsd
 # share root
 virtiofsd
 --socket-path=@RUN@/fs-root.sock
---shared-dir=/
+--shared-dir=/.juno-host
 --sandbox=none
 --readonly
 
@@ -37,6 +37,8 @@ tcg
 max
 -nodefaults
 -no-user-config
+-sandbox
+on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny
 -no-reboot
 -display
 none
@@ -95,3 +97,24 @@ mount=m1:/data:ro
 tmpfs=/scratch
 argv=/bin/ls
 argv=/work
+
+# host cell (qemu and its share daemons run in this ns cell)
+root=host-ro
+juno=/.juno-bin
+bind-rw=@RUN@
+dev=/dev/kvm
+bind-ro=/boot/vmlinuz
+bind-ro=/boot/juno-initrd.img
+bind-rw=/srv/work
+bind-ro=/srv/data
+host-root=/.juno-host
+landlock-ro=/
+landlock-rw=@RUN@
+landlock-rw=/dev/null
+landlock-rw=/srv/work
+seccomp=file:@RUN@/seccomp
+net=none
+argv=/.juno-bin
+argv=qemu-host
+argv=@RUN@
+argv=0

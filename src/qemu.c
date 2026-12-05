@@ -28,11 +28,12 @@
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <sys/wait.h>
+#include "ns/ns.h"
 #endif
 
 const char *const juno_qemu_keys[QO_MAX] = {
 	"qemu.arch", "qemu.machine", "qemu.kernel", "qemu.initrd", "qemu.image", "qemu.share", "qemu.cpus",
-	"qemu.image-cache", "docker.image",
+	"qemu.image-cache", "qemu.host-cell", "docker.image",
 };
 
 #define DEFAULT_MEM_MIB 512
@@ -62,6 +63,7 @@ int juno_qemu_set_opt(juno_spec *spec, int which, const char *value)
 		ok = !strcmp(value, "virtiofs") || !strcmp(value, "9p");
 		break;
 	case QO_IMAGE_CACHE:
+	case QO_HOST_CELL:
 		ok = !strcmp(value, "on") || !strcmp(value, "off");
 		break;
 	case QO_DOCKER_IMAGE:	/* a reference in the local daemon: name[:tag][@digest] */
@@ -269,6 +271,10 @@ static const char *host_arch(void)
 
 struct share { const char *path; bool ro, xattr; char tag[16]; };
 
+#define HOST_ROOT_AT "/.juno-host"	/* the host / in the host cell, for the root share */
+#define JUNO_AT "/.juno-bin"		/* the juno binary in the host cell */
+#define QEMU_SANDBOX "on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny"
+
 /* a real boot builds the squashfs cache; a dry run only names it */
 static bool sqfs_build;
 
@@ -307,7 +313,13 @@ static bool layer_disks(const juno_spec *s, const struct juno_image *img, char *
 /* The command lines of one boot. ACCELS are the -accel options in try order: the
  * Linux backend passes kvm then tcg (qemu_dry_run below), the Windows backend
  * whpx then tcg (src/win/qemu_win.c). Everything else is host neutral. */
-int juno_qemu_dry_run(const juno_spec *s, FILE *out, const char *const *accels)
+static void host_cell_section(const juno_spec *s, FILE *out, const struct share *sh, int nsh,
+			      const struct juno_image *img, char **disks);
+
+/* HOSTED: qemu and its share daemons run in an ns cell (qemu.host-cell, the Linux host only):
+ * the host / share is bound at /.juno-host there, qemu sandboxes itself and a "# host cell"
+ * section describes that cell. */
+static int qemu_gen(const juno_spec *s, FILE *out, const char *const *accels, bool hosted)
 {
 	const char *arch = opt(s, QO_ARCH, host_arch());
 	const char *machine = opt(s, QO_MACHINE, !strcmp(arch, "aarch64") ? "virt" : "q35");
@@ -372,7 +384,7 @@ int juno_qemu_dry_run(const juno_spec *s, FILE *out, const char *const *accels)
 		snprintf(sh[nsh++].tag, sizeof sh->tag, "l%d", i);
 	}
 	if (!image && !img.nlayers) {
-		sh[nsh].path = s->root_kind == JUNO_ROOT_DIR ? s->root_path : "/";
+		sh[nsh].path = s->root_kind == JUNO_ROOT_DIR ? s->root_path : hosted ? HOST_ROOT_AT : "/";
 		sh[nsh].ro = s->root_kind != JUNO_ROOT_DIR;
 		root_ro = sh[nsh].ro;
 		snprintf(sh[nsh++].tag, sizeof sh->tag, "root");
@@ -425,6 +437,10 @@ int juno_qemu_dry_run(const juno_spec *s, FILE *out, const char *const *accels)
 	out_arg(out, "max");
 	out_arg(out, "-nodefaults");
 	out_arg(out, "-no-user-config");
+	if (hosted) {
+		out_arg(out, "-sandbox");
+		out_arg(out, QEMU_SANDBOX);
+	}
 	out_arg(out, "-no-reboot");
 	out_arg(out, "-display");
 	out_arg(out, "none");
@@ -492,7 +508,11 @@ int juno_qemu_dry_run(const juno_spec *s, FILE *out, const char *const *accels)
 			unsigned a, b, c, d, hp, cp;
 			int n;
 
-			if (sscanf(p, "%u.%u.%u.%u:%u:%u", &a, &b, &c, &d, &hp, &cp) == 6)
+			/* hosted: the host cell publishes ADDR:H to its own 127.0.0.1:H */
+			if (hosted && (sscanf(p, "%u.%u.%u.%u:%u:%u", &a, &b, &c, &d, &hp, &cp) == 6 ||
+				       sscanf(p, "%u:%u", &hp, &cp) == 2))
+				n = snprintf(fwd + used, sizeof fwd - used, ",hostfwd=tcp:127.0.0.1:%u-:%u", hp, cp);
+			else if (sscanf(p, "%u.%u.%u.%u:%u:%u", &a, &b, &c, &d, &hp, &cp) == 6)
 				n = snprintf(fwd + used, sizeof fwd - used, ",hostfwd=tcp:%u.%u.%u.%u:%u-:%u", a, b, c, d, hp, cp);
 			else if (sscanf(p, "%u:%u", &hp, &cp) == 2)
 				n = snprintf(fwd + used, sizeof fwd - used, ",hostfwd=tcp:127.0.0.1:%u-:%u", hp, cp);
@@ -541,6 +561,8 @@ int juno_qemu_dry_run(const juno_spec *s, FILE *out, const char *const *accels)
 		out_arg(out, "env=%s", s->env[i]);
 	for (char *const *a = argv; *a; a++)
 		out_arg(out, "argv=%s", *a);
+	if (hosted)
+		host_cell_section(s, out, sh, nsh, &img, disks);
 	free(sh);
 	for (int i = 0; disks && i < img.nlayers; i++)
 		free(disks[i]);
@@ -549,11 +571,81 @@ int juno_qemu_dry_run(const juno_spec *s, FILE *out, const char *const *accels)
 	return 0;
 }
 
+int juno_qemu_dry_run(const juno_spec *s, FILE *out, const char *const *accels)
+{
+	return qemu_gen(s, out, accels, false);
+}
+
+/* qemu.host-cell: on unless the spec says off; a Windows host has no ns cell to run it in */
+static bool host_cell_on(const juno_spec *s)
+{
+#ifdef _WIN32
+	(void)s;
+	return false;
+#else
+	return strcmp(opt(s, QO_HOST_CELL, "on"), "off") != 0;
+#endif
+}
+
+/* bind-ro/bind-rw PATH: PATH at the same place in the host cell. The other lines: root, juno (the
+ * binary bound ro there), dev (bound rw when the boot uses it), host-root (the host / bound ro
+ * there), landlock-ro/-rw, seccomp, net, publish, argv. */
+static void host_cell_section(const juno_spec *s, FILE *out, const struct share *sh, int nsh,
+			      const struct juno_image *img, char **disks)
+{
+	bool host_root = false;
+
+	fputc('\n', out);
+	fputs("# host cell (qemu and its share daemons run in this ns cell)\n", out);
+	out_arg(out, "root=host-ro");
+	out_arg(out, "juno=" JUNO_AT);
+	out_arg(out, "bind-rw=@RUN@");
+	out_arg(out, "dev=/dev/kvm");
+	out_arg(out, "bind-ro=%s", s->qemu_opt[QO_KERNEL]);
+	out_arg(out, "bind-ro=%s", s->qemu_opt[QO_INITRD]);
+	if (s->qemu_opt[QO_IMAGE])
+		out_arg(out, "bind-ro=%s", s->qemu_opt[QO_IMAGE]);
+	for (int i = 0; disks && i < img->nlayers; i++)
+		out_arg(out, "bind-ro=%s", disks[i]);
+	for (int i = 0; i < nsh; i++) {
+		if (!strcmp(sh[i].tag, "cfg"))
+			continue;
+		if (!strcmp(sh[i].path, HOST_ROOT_AT)) {
+			host_root = true;
+			continue;
+		}
+		out_arg(out, "%s=%s", sh[i].ro ? "bind-ro" : "bind-rw", sh[i].path);
+	}
+	if (host_root)
+		out_arg(out, "host-root=" HOST_ROOT_AT);
+	out_arg(out, "landlock-ro=/");
+	out_arg(out, "landlock-rw=@RUN@");
+	out_arg(out, "landlock-rw=/dev/null");	/* qemu's lock probe opens it read-write */
+	for (int i = 0; i < nsh; i++)
+		if (!sh[i].ro)
+			out_arg(out, "landlock-rw=%s", sh[i].path);
+	out_arg(out, "seccomp=file:@RUN@/seccomp");
+	out_arg(out, "net=%s", s->net == JUNO_NET_NAT ? "nat" : "none");
+	for (int i = 0; i < s->npubs; i++) {
+		unsigned a, b, c, d, hp, cp;
+
+		if (sscanf(s->pubs[i], "%u.%u.%u.%u:%u:%u", &a, &b, &c, &d, &hp, &cp) == 6)
+			out_arg(out, "publish=%u.%u.%u.%u:%u:%u", a, b, c, d, hp, hp);
+		else if (sscanf(s->pubs[i], "%u:%u", &hp, &cp) == 2)
+			out_arg(out, "publish=127.0.0.1:%u:%u", hp, hp);
+	}
+	out_arg(out, "argv=" JUNO_AT);
+	out_arg(out, "argv=qemu-host");
+	out_arg(out, "argv=@RUN@");
+	out_arg(out, "argv=%llu", s->limit_set[JUNO_LIMIT_TIMEOUT_MS] ?
+		(unsigned long long)s->limit[JUNO_LIMIT_TIMEOUT_MS] : 0ULL);
+}
+
 static int qemu_dry_run(const juno_spec *s, FILE *out)
 {
 	static const char *const accels[] = { "kvm", "tcg", NULL };
 
-	return juno_qemu_dry_run(s, out, accels);
+	return qemu_gen(s, out, accels, host_cell_on(s));
 }
 
 static int qemu_probe(char *report, size_t len)
@@ -570,6 +662,7 @@ static int qemu_probe(char *report, size_t len)
 		"caveat: pids and the working environment are enforced by the guest init, timeout and restart by the host\n"
 		"caveat: memory is -m (minimum 64M, default 512M); cpu-weight and nofile are rejected, use qemu.cpus\n"
 		"caveat: disk-max, init-dumpable and parent are rejected (ns-only)\n"
+		"caveat: qemu, virtiofsd and qemu-img run in an ns cell (qemu.host-cell = off runs them on the host): host root read-only, the run directory and the shares' paths bound, /dev/kvm, Landlock, seccomp, qemu -sandbox; a host-ro root shares the host / read-only from /.juno-host, $HOME included\n"
 		"caveat: virtiofs needs virtiofsd on the host (PATH, /usr/libexec or /usr/lib/qemu); qemu.share = 9p works without it\n");
 	return 0;
 }
@@ -673,7 +766,7 @@ static int make_rundir(char *out, size_t len)
 
 /* The command lines of the boot: the dry run's own generator, with the accelerators this host can
  * really use (kvm first only when /dev/kvm is openable for read and write, tcg otherwise). */
-static int qemu_commands(const juno_spec *s, char **text)
+static int qemu_commands(const juno_spec *s, char **text, bool hosted)
 {
 	static const char *const kvm[] = { "kvm", "tcg", NULL };
 	static const char *const tcg[] = { "tcg", NULL };
@@ -685,7 +778,7 @@ static int qemu_commands(const juno_spec *s, char **text)
 	if (!mem)
 		return -errno;
 	sqfs_build = true;
-	rc = juno_qemu_dry_run(s, mem, access("/dev/kvm", R_OK | W_OK) == 0 ? kvm : tcg);
+	rc = qemu_gen(s, mem, access("/dev/kvm", R_OK | W_OK) == 0 ? kvm : tcg, hosted);
 	sqfs_build = false;
 	if (fclose(mem) && !rc) {
 		rc = -errno;
@@ -741,6 +834,7 @@ struct boot_cmds {
 	int nshares;
 	struct strs boot;	/* # boot, the qemu command */
 	struct strs cfg;	/* # cfg: the lines of the guest's /cfg/run */
+	struct strs host;	/* # host cell: the ns cell qemu runs in, empty without one */
 };
 
 static void free_sections(struct boot_cmds *b)
@@ -748,13 +842,14 @@ static void free_sections(struct boot_cmds *b)
 	strs_free(&b->prepare);
 	strs_free(&b->boot);
 	strs_free(&b->cfg);
+	strs_free(&b->host);
 	for (int i = 0; i < b->nshares; i++)
 		strs_free(&b->shares[i]);
 	free(b->shares);
 	memset(b, 0, sizeof *b);
 }
 
-enum sec { SEC_NONE, SEC_PREPARE, SEC_SHARE, SEC_BOOT, SEC_CFG };
+enum sec { SEC_NONE, SEC_PREPARE, SEC_SHARE, SEC_BOOT, SEC_CFG, SEC_HOST };
 
 /* Split the generated text into those sections: one line, one argument, no unescaping (a value
  * with a newline in it was refused by qemu_validate, so a line is never cut in half). */
@@ -787,6 +882,8 @@ static int parse_sections(char *text, struct boot_cmds *b)
 			cur = SEC_BOOT;
 		else if (!strncmp(line, "# cfg", 5))
 			cur = SEC_CFG;
+		else if (!strncmp(line, "# host cell", 11))
+			cur = SEC_HOST;
 		else if (!strncmp(line, "# ", 2))
 			cur = SEC_NONE;		/* another section: not part of a boot */
 		else if (!*line)
@@ -797,6 +894,7 @@ static int parse_sections(char *text, struct boot_cmds *b)
 			case SEC_SHARE:   rc = strs_add(&b->shares[b->nshares - 1], line); break;
 			case SEC_BOOT:     rc = strs_add(&b->boot, line); break;
 			case SEC_CFG:      rc = strs_add(&b->cfg, line); break;
+			case SEC_HOST:     rc = strs_add(&b->host, line); break;
 			default: break;
 			}
 			if (rc)
@@ -852,7 +950,8 @@ static int subst_run(struct strs *s, const char *run)
 
 static int subst_all(struct boot_cmds *b, const char *run)
 {
-	if (subst_run(&b->prepare, run) || subst_run(&b->boot, run) || subst_run(&b->cfg, run))
+	if (subst_run(&b->prepare, run) || subst_run(&b->boot, run) || subst_run(&b->cfg, run) ||
+	    subst_run(&b->host, run))
 		return -ENOMEM;
 	for (int i = 0; i < b->nshares; i++)
 		if (subst_run(&b->shares[i], run))
@@ -964,21 +1063,10 @@ static void emit_line(const char *line, bool *marker, int *marker_code)
 	fputc('\n', stdout);
 }
 
-/* The supervisor: prepare, the share daemons with their sockets, then qemu whose console comes
- * out on our stdout. Never returns: it ends with _exit and the code of the boot. */
-static void supervisor_child(struct boot_cmds *b, const char *rundir, uint64_t timeout_ms,
-			     const int stdio[3])
+/* The cell's stdio, as the ns backend sets it (copies first, so one fd may feed several), and
+ * nothing else of the caller's: neither qemu nor its daemons inherit another descriptor. */
+static void sup_stdio(const int stdio[3])
 {
-	struct sigaction sa = { .sa_handler = sup_stop_handler, .sa_flags = SA_RESTART };
-	uint64_t deadline = timeout_ms ? juno_now_ms() + timeout_ms : 0;
-	pid_t *fsd = NULL;
-	pid_t qpid = -1;
-	int nfsd = 0;
-	int qpipe[2] = { -1, -1 };
-	int code = 125;		/* a boot that never reported its exit */
-	pid_t self = getpid();
-
-	/* the cell's stdio, as the ns backend sets it: copies first, so one fd may feed several */
 	{
 		int fds[3];
 
@@ -993,7 +1081,6 @@ static void supervisor_child(struct boot_cmds *b, const char *rundir, uint64_t t
 				_exit(125);
 			}
 	}
-	/* nothing else of the caller's reaches qemu or its daemons */
 	if (syscall(SYS_close_range, 3U, ~0U, 0U) < 0) {
 		long max = sysconf(_SC_OPEN_MAX);
 
@@ -1001,9 +1088,28 @@ static void supervisor_child(struct boot_cmds *b, const char *rundir, uint64_t t
 			close(fd);
 	}
 	setvbuf(stdout, NULL, _IOLBF, 0);
+}
+
+static void sup_signals(void)
+{
+	struct sigaction sa = { .sa_handler = sup_stop_handler, .sa_flags = SA_RESTART };
+
 	sigaction(SIGTERM, &sa, NULL);
 	sigaction(SIGINT, &sa, NULL);
 	sigaction(SIGHUP, &sa, NULL);
+}
+
+/* The boot: prepare, the share daemons with their sockets, then qemu whose console comes out on
+ * our stdout. Returns the code of the boot once qemu and the daemons are gone. */
+static int run_boot(struct boot_cmds *b, uint64_t timeout_ms)
+{
+	uint64_t deadline = timeout_ms ? juno_now_ms() + timeout_ms : 0;
+	pid_t *fsd = NULL;
+	pid_t qpid = -1;
+	int nfsd = 0;
+	int qpipe[2] = { -1, -1 };
+	int code = 125;		/* a boot that never reported its exit */
+	pid_t self = getpid();
 
 	if (b->prepare.n && run_cmd(b->prepare.v) != 0) {
 		fprintf(stderr, "juno: qemu backend: the prepare command failed\n");
@@ -1163,6 +1269,19 @@ out:
 		close(qpipe[0]);
 	if (qpipe[1] >= 0)
 		close(qpipe[1]);
+	return code;
+}
+
+/* The supervisor of a boot without a host cell. Never returns: it ends with _exit and the code
+ * of the boot. */
+static void supervisor_child(struct boot_cmds *b, const char *rundir, uint64_t timeout_ms,
+			     const int stdio[3])
+{
+	int code;
+
+	sup_stdio(stdio);
+	sup_signals();
+	code = run_boot(b, timeout_ms);
 	rm_rundir(rundir);
 	_exit(code);
 }
@@ -1407,6 +1526,396 @@ out:
 	return rc;
 }
 
+/* ==================== the host cell (qemu.host-cell, default on) ====================
+ * The supervisor stays on the host; qemu, its share daemons and qemu-img run in an ns cell started
+ * from the "# host cell" section: the host root read-only, the run directory and the shares'
+ * paths bound, /dev/kvm, Landlock and the seccomp list below. Inside, the hidden
+ * `juno qemu-host RUNDIR TIMEOUT_MS` reads RUNDIR/cmds and runs the very same boot. */
+
+/* What the allowlist profile lacks for qemu, virtiofsd and qemu-img; learned on a real boot. */
+static const char host_seccomp[] =
+	"# qemu, virtiofsd and qemu-img in the qemu host cell (seccomp = learn on a boot)\n"
+	"preadv2\npwritev2\nsyncfs\n";
+
+/* NAME as an absolute path: itself when it has a slash, the first match on PATH otherwise, and
+ * the places distributions keep virtiofsd. */
+static int resolve_exe(const char *name, char *out, size_t len)
+{
+	static const char *const fsd[] = { "/usr/libexec/virtiofsd", "/usr/lib/qemu/virtiofsd" };
+	const char *path = getenv("PATH");
+
+	if (strchr(name, '/')) {
+		snprintf(out, len, "%s", name);
+		return 0;
+	}
+	for (const char *p = path ? path : "/usr/bin:/bin"; *p; ) {
+		const char *end = strchr(p, ':');
+		size_t n = end ? (size_t)(end - p) : strlen(p);
+
+		if (n && p[0] == '/' && (size_t)snprintf(out, len, "%.*s/%s", (int)n, p, name) < len &&
+		    access(out, X_OK) == 0)
+			return 0;
+		p += n + (end ? 1 : 0);
+	}
+	if (!strcmp(name, "virtiofsd"))
+		for (size_t i = 0; i < sizeof fsd / sizeof *fsd; i++)
+			if (access(fsd[i], X_OK) == 0) {
+				snprintf(out, len, "%s", fsd[i]);
+				return 0;
+			}
+	juno_seterr("qemu backend: %s: not found on PATH", name);
+	return -ENOENT;
+}
+
+/* The commands' first words as absolute paths: the host cell has no PATH of the caller's. */
+static int resolve_cmd(struct strs *c)
+{
+	char path[4096], *copy;
+	int rc;
+
+	if (!c->n)
+		return 0;
+	if ((rc = resolve_exe(c->v[0], path, sizeof path)))
+		return rc;
+	/* the real file: it is bound into the cell, and a bind follows no symlink */
+	if (!(copy = realpath(path, NULL)) && !(copy = strdup(path)))
+		return -ENOMEM;
+	free(c->v[0]);
+	c->v[0] = copy;
+	return 0;
+}
+
+static int put_section(FILE *f, const char *title, const struct strs *c)
+{
+	if (!c->n)
+		return 0;
+	fprintf(f, "%s\n", title);
+	for (int i = 0; i < c->n; i++)
+		fprintf(f, "%s\n", c->v[i]);
+	return fputc('\n', f) == EOF ? -EIO : 0;
+}
+
+/* A file of the run directory, 0600, written whole. */
+static int write_run_file(const char *run, const char *name, const char *text, size_t len)
+{
+	char path[256];
+	int fd, rc = 0;
+
+	if (snprintf(path, sizeof path, "%s/%s", run, name) >= (int)sizeof path)
+		return -ENAMETOOLONG;
+	fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0600);
+	if (fd < 0)
+		return -errno;
+	if (fd_write_all(fd, (const unsigned char *)text, len) < 0)
+		rc = -EIO;
+	if (close(fd) < 0 && !rc)
+		rc = -errno;
+	return rc;
+}
+
+/* RUNDIR/cmds: the boot's sections with absolute commands, read by `juno qemu-host`. */
+static int write_cmds(const char *run, const struct boot_cmds *b)
+{
+	char *buf = NULL;
+	size_t size = 0;
+	FILE *f = open_memstream(&buf, &size);
+	int rc = 0;
+
+	if (!f)
+		return -errno;
+	rc = put_section(f, "# prepare", &b->prepare);
+	for (int i = 0; i < b->nshares && !rc; i++)
+		rc = put_section(f, "# share -", &b->shares[i]);
+	if (!rc)
+		rc = put_section(f, "# boot", &b->boot);
+	if (fclose(f) && !rc)
+		rc = -errno;
+	if (!rc)
+		rc = write_run_file(run, "cmds", buf, size);
+	free(buf);
+	return rc;
+}
+
+struct hbind { const char *path; bool rw; };
+
+static int hbind_cmp(const void *a, const void *b)
+{
+	size_t la = strlen(((const struct hbind *)a)->path), lb = strlen(((const struct hbind *)b)->path);
+
+	return la < lb ? -1 : la > lb;
+}
+
+/* The ns spec of the host cell from the "# host cell" lines, @RUN@ already filled in. Binds go
+ * shortest path first, so a path inside another bound one stays reachable. */
+static int host_spec(const struct boot_cmds *b, const char *juno, bool kvm, juno_spec **out)
+{
+	juno_spec *h = juno_spec_new();
+	struct hbind *binds;
+	int nb = 0, rc = 0;
+	char **argv;
+	int na = 0;
+	bool ll = ns_landlock_abi() > 0;
+	const struct strs *cmds[3] = { &b->prepare, &b->boot, NULL };
+
+	binds = calloc((size_t)b->host.n + (size_t)b->nshares + 4, sizeof *binds);
+	argv = calloc((size_t)b->host.n + 1, sizeof *argv);
+	if (!h || !binds || !argv) {
+		rc = -ENOMEM;
+		goto out;
+	}
+	/* the commands themselves: /usr is in the host-ro root already */
+	for (int k = 0; k < 2 + b->nshares; k++) {
+		const struct strs *c = k < 2 ? cmds[k] : &b->shares[k - 2];
+
+		if (c->n && strncmp(c->v[0], "/usr/", 5))
+			binds[nb++] = (struct hbind){ c->v[0], false };
+	}
+	for (int i = 0; i < b->host.n && !rc; i++) {
+		const char *l = b->host.v[i], *v = strchr(l, '=');
+		size_t kl;
+
+		if (!v)
+			continue;
+		kl = (size_t)(v++ - l);
+#define KEY(k) (kl == sizeof k - 1 && !strncmp(l, k, kl))
+		if (KEY("root"))
+			rc = juno_spec_set_root(h, JUNO_ROOT_HOST_RO, NULL);
+		else if (KEY("juno"))
+			rc = juno_spec_add_mount(h, JUNO_MOUNT_BIND, juno, v, JUNO_MNT_RO);
+		else if (KEY("bind-ro") || KEY("bind-rw")) {
+			if (KEY("bind-rw") || strncmp(v, "/usr/", 5))
+				binds[nb++] = (struct hbind){ v, KEY("bind-rw") };
+		} else if (KEY("dev")) {
+			if (kvm) {
+				rc = juno_spec_add_mount(h, JUNO_MOUNT_BIND, v, v, 0);
+				if (!rc && ll)
+					rc = juno_spec_add_landlock(h, v, JUNO_LL_READ | JUNO_LL_WRITE);
+			}
+		} else if (KEY("host-root"))
+			rc = juno_spec_add_mount(h, JUNO_MOUNT_BIND, "/", v, JUNO_MNT_RO);
+		else if (KEY("landlock-ro") || KEY("landlock-rw")) {
+			if (ll)
+				rc = juno_spec_add_landlock(h, v, JUNO_LL_READ | (KEY("landlock-rw") ? JUNO_LL_WRITE : 0));
+		} else if (KEY("seccomp"))
+			rc = juno_spec_set_option(h, "seccomp", v);
+		else if (KEY("net"))
+			rc = juno_spec_set_net(h, !strcmp(v, "nat") ? JUNO_NET_NAT : JUNO_NET_NONE, NULL);
+		else if (KEY("publish"))
+			rc = juno_spec_add_publish(h, v);
+		else if (KEY("argv"))
+			argv[na++] = (char *)v;
+#undef KEY
+	}
+	qsort(binds, (size_t)nb, sizeof *binds, hbind_cmp);
+	for (int i = 0; i < nb && !rc; i++) {
+		bool dup = false;
+		char *real;
+
+		for (int j = 0; j < i; j++)
+			dup |= !strcmp(binds[j].path, binds[i].path);
+		if (dup)
+			continue;
+		/* the real file: a bind follows no symlink, and /usr is there already */
+		if (!(real = realpath(binds[i].path, NULL))) {
+			juno_seterr("qemu backend: host cell: %s: %s", binds[i].path, strerror(errno));
+			rc = -errno;
+			break;
+		}
+		if (binds[i].rw || strncmp(real, "/usr/", 5))
+			rc = juno_spec_add_mount(h, JUNO_MOUNT_BIND, real, binds[i].path,
+						 binds[i].rw ? 0 : JUNO_MNT_RO);
+		free(real);
+	}
+	if (!rc)
+		rc = juno_spec_set_argv(h, argv);
+	/* not root in the cell: virtiofsd as root wants capabilities the cell does not have */
+	if (!rc)
+		rc = juno_spec_set_user(h, getuid() >= 1 && getuid() <= 65535 ? (int)getuid() : 1000,
+					getgid() >= 1 && getgid() <= 65535 ? (int)getgid() : 1000);
+	if (!rc)
+		rc = juno_spec_set_env(h, "PATH", "/usr/bin:/bin");
+	if (!rc)
+		rc = juno_spec_set_stdio(h, 0, 1, 2);
+	if (rc && !juno_error()[0])
+		juno_seterr("qemu backend: host cell: %s", strerror(-rc));
+out:
+	free(binds);
+	free(argv);
+	if (rc) {
+		juno_spec_free(h);
+		return rc;
+	}
+	*out = h;
+	return 0;
+}
+
+/* Whether this qemu takes -sandbox: one built without seccomp refuses the option. */
+static bool qemu_sandbox_ok(const char *qemu)
+{
+	pid_t pid;
+	int status;
+
+	fflush(NULL);
+	pid = fork();
+	if (pid < 0)
+		return false;
+	if (!pid) {
+		int nul = open("/dev/null", O_RDWR | O_CLOEXEC);
+
+		if (nul >= 0) {
+			dup2(nul, 1);
+			dup2(nul, 2);
+		}
+		execl(qemu, qemu, "-sandbox", QEMU_SANDBOX, "-machine", "help", (char *)NULL);
+		_exit(127);
+	}
+	return waitpid(pid, &status, 0) == pid && WIFEXITED(status) && !WEXITSTATUS(status);
+}
+
+/* The host side of a hosted boot: resolve the commands, write cmds and the seccomp list, drop
+ * -sandbox when qemu lacks it, and build the cell's spec. */
+static int host_prepare(struct boot_cmds *b, const char *run, juno_spec **out)
+{
+	char juno[4096];
+	int rc;
+
+	if (juno_find_bin(juno, sizeof juno)) {
+		juno_seterr("qemu backend: the juno binary was not found for the host cell (set JUNO_BIN, "
+			    "or qemu.host-cell = off)");
+		return -ENOENT;
+	}
+	if ((rc = resolve_cmd(&b->prepare)) || (rc = resolve_cmd(&b->boot)))
+		return rc;
+	for (int i = 0; i < b->nshares; i++)
+		if ((rc = resolve_cmd(&b->shares[i])))
+			return rc;
+	if (!qemu_sandbox_ok(b->boot.v[0]))
+		for (int i = 0; i + 1 < b->boot.n; i++)
+			if (!strcmp(b->boot.v[i], "-sandbox")) {
+				free(b->boot.v[i]);
+				free(b->boot.v[i + 1]);
+				memmove(&b->boot.v[i], &b->boot.v[i + 2], (size_t)(b->boot.n - i - 1) * sizeof *b->boot.v);
+				b->boot.n -= 2;
+				break;
+			}
+	if ((rc = write_cmds(run, b)) ||
+	    (rc = write_run_file(run, "seccomp", host_seccomp, sizeof host_seccomp - 1))) {
+		juno_seterr("qemu backend: %s: %s", run, strerror(-rc));
+		return rc;
+	}
+	return host_spec(b, juno, access("/dev/kvm", R_OK | W_OK) == 0, out);
+}
+
+#define HOST_LIFELINE_FD 3	/* in the host cell: EOF once the supervisor is gone */
+
+/* The supervisor of a hosted boot: start the host cell, pass a stop on, wait for its code. The
+ * cell outlives a supervisor killed outright, so it gets the read end of a pipe whose only
+ * writer is this process: its EOF stops the boot. */
+static void hosted_child(juno_spec *h, const char *rundir, const int stdio[3])
+{
+	juno_cell *cell = NULL;
+	int code = 125, rc;
+	bool term = false;
+	uint64_t kill_at = 0;
+	int life[2];
+
+	sup_stdio(stdio);
+	sup_signals();
+	if (pipe2(life, O_CLOEXEC) < 0 || juno_spec_pass_fd(h, life[0], HOST_LIFELINE_FD)) {
+		fprintf(stderr, "juno: qemu backend: host cell: lifeline: %s\n", strerror(errno));
+		goto out;
+	}
+	rc = juno_start(h, &cell);
+	close(life[0]);
+	if (rc) {
+		fprintf(stderr, "juno: qemu backend: host cell: %s\n", juno_error()[0] ? juno_error() : strerror(-rc));
+		goto out;
+	}
+	for (;;) {
+		struct pollfd p = { juno_cell_fd(cell), POLLIN, 0 };
+		int status;
+		uint64_t now;
+
+		rc = juno_cell_wait(cell, &status, 0);
+		if (!rc) {
+			code = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+			break;
+		}
+		if (rc != -ETIMEDOUT)
+			break;
+		now = juno_now_ms();
+		if (sup_stop && !term) {
+			juno_cell_kill(cell, SIGTERM);
+			term = true;
+			kill_at = now + QEMU_STOP_GRACE_MS + 1000;
+		}
+		if (kill_at && now >= kill_at) {
+			juno_cell_kill(cell, SIGKILL);
+			kill_at = 0;
+		}
+		poll(&p, 1, kill_at ? 100 : sup_stop && !term ? 0 : 1000);
+	}
+	juno_cell_free(cell);
+out:
+	rm_rundir(rundir);
+	_exit(code);
+}
+
+int juno_qemu_host(const char *rundir, const char *timeout_ms)
+{
+	char path[256], *text;
+	struct boot_cmds b;
+	uint64_t tmo;
+	size_t len;
+	int fd, rc;
+
+	if (juno_parse_number(timeout_ms, &tmo) ||
+	    snprintf(path, sizeof path, "%s/cmds", rundir) >= (int)sizeof path) {
+		fprintf(stderr, "juno: qemu-host: bad arguments\n");
+		return 125;
+	}
+	if ((fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)) < 0) {
+		fprintf(stderr, "juno: qemu-host: %s: %s\n", path, strerror(errno));
+		return 125;
+	}
+	text = malloc(65536);
+	len = 0;
+	while (text && len < 65535) {
+		ssize_t n = read(fd, text + len, 65535 - len);
+
+		if (n < 0 && errno == EINTR)
+			continue;
+		if (n <= 0)
+			break;
+		len += (size_t)n;
+	}
+	close(fd);
+	if (text)
+		text[len] = 0;
+	rc = !text || len == 65535;
+	if (rc || parse_sections(text, &b)) {
+		free(text);
+		fprintf(stderr, "juno: qemu-host: %s: unreadable\n", path);
+		return 125;
+	}
+	free(text);
+	setvbuf(stdout, NULL, _IOLBF, 0);
+	sup_signals();
+	/* the supervisor's lifeline: its EOF raises SIGIO, which stops the boot like SIGTERM */
+	if (fcntl(HOST_LIFELINE_FD, F_SETFD, FD_CLOEXEC) == 0) {
+		struct sigaction sa = { .sa_handler = sup_stop_handler, .sa_flags = SA_RESTART };
+		struct pollfd p = { HOST_LIFELINE_FD, POLLIN, 0 };
+
+		sigaction(SIGIO, &sa, NULL);
+		if (fcntl(HOST_LIFELINE_FD, F_SETOWN, getpid()) < 0 ||
+		    fcntl(HOST_LIFELINE_FD, F_SETFL, O_ASYNC | O_NONBLOCK) < 0 || poll(&p, 1, 0) != 0)
+			sup_stop = 1;	/* no way to notice, or the supervisor is gone already */
+	}
+	rc = run_boot(&b, tmo);
+	free_sections(&b);
+	return rc;
+}
+
 /* The cell is alive: the supervisor is the cell's process and qemu is its child. */
 static int qemu_start(const juno_spec *s, juno_cell *c)
 {
@@ -1414,6 +1923,8 @@ static int qemu_start(const juno_spec *s, juno_cell *c)
 	struct boot_cmds b;
 	char rundir[128] = "";
 	char *text = NULL;
+	juno_spec *host = NULL;
+	bool hosted = host_cell_on(s);
 	pid_t pid;
 	int pidfd, rc;
 
@@ -1429,7 +1940,7 @@ static int qemu_start(const juno_spec *s, juno_cell *c)
 		juno_seterr("qemu backend: out of memory");
 		goto fail;
 	}
-	if ((rc = qemu_commands(s, &text))) {
+	if ((rc = qemu_commands(s, &text, hosted))) {
 		if (rc == -ENOMEM)
 			juno_seterr("qemu backend: out of memory");
 		goto fail;
@@ -1447,6 +1958,8 @@ static int qemu_start(const juno_spec *s, juno_cell *c)
 		juno_seterr("qemu backend: %s/cfg/run: %s", rundir, strerror(-rc));
 		goto fail_sections;
 	}
+	if (hosted && (rc = host_prepare(&b, rundir, &host)))
+		goto fail_sections;
 	fflush(NULL);
 	pid = fork();
 	if (pid < 0) {
@@ -1454,6 +1967,8 @@ static int qemu_start(const juno_spec *s, juno_cell *c)
 		juno_seterr("qemu backend: supervisor: %s", strerror(-rc));
 		goto fail_sections;
 	}
+	if (!pid && host)
+		hosted_child(host, rundir, s->stdio);
 	if (!pid)
 		supervisor_child(&b, rundir,
 				 s->limit_set[JUNO_LIMIT_TIMEOUT_MS] ? s->limit[JUNO_LIMIT_TIMEOUT_MS] : 0,
@@ -1479,10 +1994,12 @@ static int qemu_start(const juno_spec *s, juno_cell *c)
 	if (s->limit_set[JUNO_LIMIT_TIMEOUT_MS])
 		c->deadline_ms = juno_now_ms() + s->limit[JUNO_LIMIT_TIMEOUT_MS] + QEMU_DEADLINE_GRACE_MS;
 	free_sections(&b);
+	juno_spec_free(host);
 	return 0;
 
 fail_sections:
 	free_sections(&b);
+	juno_spec_free(host);
 fail:
 	rm_rundir(rundir);
 	free(c->workdir);

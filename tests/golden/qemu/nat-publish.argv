@@ -8,7 +8,7 @@ virtiofsd
 # share root
 virtiofsd
 --socket-path=@RUN@/fs-root.sock
---shared-dir=/
+--shared-dir=/.juno-host
 --sandbox=none
 --readonly
 
@@ -24,6 +24,8 @@ tcg
 max
 -nodefaults
 -no-user-config
+-sandbox
+on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny
 -no-reboot
 -display
 none
@@ -62,7 +64,7 @@ socket,id=exec,path=@RUN@/exec.sock,server=on,wait=off
 -device
 virtserialport,chardev=exec,name=juno.exec
 -netdev
-user,id=net0,ipv4=on,ipv6=off,hostfwd=tcp:127.0.0.1:8080-:80,hostfwd=tcp:10.0.0.5:2222-:22
+user,id=net0,ipv4=on,ipv6=off,hostfwd=tcp:127.0.0.1:8080-:80,hostfwd=tcp:127.0.0.1:2222-:22
 -device
 virtio-net-pci,netdev=net0
 
@@ -75,3 +77,23 @@ share=virtiofs
 root=root:ro
 argv=/usr/sbin/sshd
 argv=-D
+
+# host cell (qemu and its share daemons run in this ns cell)
+root=host-ro
+juno=/.juno-bin
+bind-rw=@RUN@
+dev=/dev/kvm
+bind-ro=/boot/vmlinuz
+bind-ro=/boot/juno-initrd.img
+host-root=/.juno-host
+landlock-ro=/
+landlock-rw=@RUN@
+landlock-rw=/dev/null
+seccomp=file:@RUN@/seccomp
+net=nat
+publish=127.0.0.1:8080:8080
+publish=10.0.0.5:2222:2222
+argv=/.juno-bin
+argv=qemu-host
+argv=@RUN@
+argv=0

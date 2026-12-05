@@ -28,6 +28,8 @@ tcg
 max
 -nodefaults
 -no-user-config
+-sandbox
+on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny
 -no-reboot
 -display
 none
@@ -78,3 +80,21 @@ tty=no
 share=virtiofs
 root=blk:/dev/vda:rw
 argv=/bin/true
+
+# host cell (qemu and its share daemons run in this ns cell)
+root=host-ro
+juno=/.juno-bin
+bind-rw=@RUN@
+dev=/dev/kvm
+bind-ro=/boot/vmlinuz
+bind-ro=/boot/juno-initrd.img
+bind-ro=/var/lib/juno/images/base.qcow2
+landlock-ro=/
+landlock-rw=@RUN@
+landlock-rw=/dev/null
+seccomp=file:@RUN@/seccomp
+net=nat
+argv=/.juno-bin
+argv=qemu-host
+argv=@RUN@
+argv=0

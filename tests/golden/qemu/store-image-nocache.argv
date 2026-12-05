@@ -40,6 +40,8 @@ tcg
 max
 -nodefaults
 -no-user-config
+-sandbox
+on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny
 -no-reboot
 -display
 none
@@ -99,3 +101,23 @@ env=FOO=img
 env=FOO=spec
 argv=/bin/app
 argv=--serve
+
+# host cell (qemu and its share daemons run in this ns cell)
+root=host-ro
+juno=/.juno-bin
+bind-rw=@RUN@
+dev=/dev/kvm
+bind-ro=/boot/vmlinuz
+bind-ro=/boot/juno-initrd.img
+bind-ro=@DATA@/.images/layers/sha256-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+bind-ro=@DATA@/.images/layers/sha256-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+bind-ro=/srv/data
+landlock-ro=/
+landlock-rw=@RUN@
+landlock-rw=/dev/null
+seccomp=file:@RUN@/seccomp
+net=none
+argv=/.juno-bin
+argv=qemu-host
+argv=@RUN@
+argv=0

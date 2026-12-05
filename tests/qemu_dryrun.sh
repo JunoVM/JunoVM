@@ -78,6 +78,7 @@ reject image-with-dir "qemu.image" --qemu.image /i.qcow2 --root dir:/r
 reject bad-backend "unknown backend 'vmware'" --backend vmware
 reject bad-cpus "bad value" --qemu.cpus 0
 reject bad-machine "bad value" --qemu.machine 'a,b'
+reject bad-host-cell "bad value" --qemu.host-cell maybe
 
 # no kernel: a clear error
 err=$("$JUNO" run --backend qemu --dry-run --quiet -- /bin/true 2>&1 >/dev/null)

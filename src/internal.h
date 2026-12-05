@@ -17,7 +17,7 @@ struct juno_policy;
 struct juno_ll { char *path; unsigned access; };
 struct juno_fdmap { int src, dst; };
 
-enum { QO_ARCH, QO_MACHINE, QO_KERNEL, QO_INITRD, QO_IMAGE, QO_SHARE, QO_CPUS, QO_IMAGE_CACHE, QO_DOCKER_IMAGE, QO_MAX };
+enum { QO_ARCH, QO_MACHINE, QO_KERNEL, QO_INITRD, QO_IMAGE, QO_SHARE, QO_CPUS, QO_IMAGE_CACHE, QO_HOST_CELL, QO_DOCKER_IMAGE, QO_MAX };
 #define QO_QEMU_MAX QO_DOCKER_IMAGE	/* qemu.* keys come first, then docker.* */
 extern const char *const juno_qemu_keys[QO_MAX];
 
@@ -132,6 +132,10 @@ int juno_qemu_set_opt(juno_spec *spec, int which, const char *value);
 /* the generated command lines; accels are the -accel options in try order
  * (Linux "kvm","tcg"; Windows "whpx","tcg", src/win/qemu_win.c) */
 int juno_qemu_dry_run(const juno_spec *s, FILE *out, const char *const *accels);
+/* the juno binary for a cell to run: $JUNO_BIN, this process when it is juno, or next to juno-init */
+int juno_find_bin(char *out, size_t len);
+/* the hidden `juno qemu-host RUNDIR TIMEOUT_MS`: the boot, inside the host cell */
+int juno_qemu_host(const char *rundir, const char *timeout_ms);
 const struct juno_backend *juno_backend_find(const char *name);
 int juno_backend_need(const struct juno_backend *be, const char *name);
 

@@ -8,11 +8,15 @@ A preset must not make the backend refuse: when the spec carries one (`preset-ap
 
 ## Backend options
 
-Namespaced keys, accepted as spec keys and `--key` options: `qemu.arch` (`x86_64`, `aarch64`; default the host), `qemu.machine` (default `q35`, `virt` on aarch64; `microvm` only with a kernel that has virtio-mmio built in), `qemu.kernel` and `qemu.initrd` (absolute paths, both required, no comma), `qemu.image` (a qcow2 root image, run through a throwaway overlay), `qemu.share` (`virtiofs` default, or `9p`), `qemu.cpus` (1-256, default 1), `qemu.image-cache` (`on` default, `off`; see Image roots below). The `ns` backend rejects every `qemu.*` key. `docker.image` (an image REF in the local daemon) belongs to the docker backend alone.
+Namespaced keys, accepted as spec keys and `--key` options: `qemu.arch` (`x86_64`, `aarch64`; default the host), `qemu.machine` (default `q35`, `virt` on aarch64; `microvm` only with a kernel that has virtio-mmio built in), `qemu.kernel` and `qemu.initrd` (absolute paths, both required, no comma), `qemu.image` (a qcow2 root image, run through a throwaway overlay), `qemu.share` (`virtiofs` default, or `9p`), `qemu.cpus` (1-256, default 1), `qemu.image-cache` (`on` default, `off`; see Image roots below), `qemu.host-cell` (`on` default, `off`; see Host cell below). The `ns` backend rejects every `qemu.*` key. `docker.image` (an image REF in the local daemon) belongs to the docker backend alone.
 
 ## Image roots
 
 `root = image:NAME` boots the image's layers as an overlay in the guest, with a tmpfs upper. When `mksquashfs` is on PATH and `qemu.image-cache` is not `off`, each layer is packed once into `$JUNO_DATA_DIR/.images/sqfs/LAYER.sqfs` (zstd, user xattrs kept so whiteouts survive; built under the store lock to a temp file and renamed) and attached as a read-only raw virtio-blk disk; the guest gets `root=overlay:N:blk` and mounts `/dev/vda..` as squashfs. Otherwise every layer is a read-only share `l0..lN` and the guest gets `root=overlay:N`. The initrd carries `overlay.ko`, `virtio_blk.ko` and `squashfs.ko` (`make initrd`). Per-layer packing keeps the cache shared between images, like the layer store itself.
+
+## Host cell
+
+With `qemu.host-cell = on` (the default) the supervisor stays on the host and starts an ns cell for qemu, `virtiofsd` and `qemu-img`; inside, the hidden `juno qemu-host RUNDIR TIMEOUT_MS` reads `RUNDIR/cmds` (the dry run's sections, commands resolved to absolute paths on the host) and runs the boot. The cell: `root = host-ro`, the run directory bound read-write at its own path, `/dev/kvm` when the boot uses it, the kernel, initrd, qcow2 image, layer disks and the commands bound read-only, every share's path bound with its own mode, and the host `/` (the share of a `host-ro` root) bound read-only at `/.juno-host`. On top: Landlock (read everywhere, write only the run directory, the read-write shares, `/dev/kvm` and `/dev/null`), `seccomp = file:RUNDIR/seccomp` (the allowlist profile plus what a boot was seen to need: `preadv2`, `pwritev2`, `syncfs`), the caller's uid instead of root (virtiofsd as root wants capabilities the cell lacks), and qemu's own `-sandbox on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny` when the qemu binary takes it. `net = nat` makes the cell `nat` too, and each `publish = [ADDR:]H:C` becomes the cell's `publish = ADDR:H:H` with qemu's `hostfwd` on the cell's `127.0.0.1:H`, so a non-loopback address is bound by the host side. The juno binary is found as `$JUNO_BIN`, the running program when it is `juno`, or next to `juno-init`; a libjuno program that finds none is refused with a hint to set `JUNO_BIN` or `qemu.host-cell = off`. `off` runs everything on the host as before (`tests/qemu_boot.sh` uses it: its fakes write into the test directory). Tests: `tests/qemu_hostcell.sh`.
 
 ## Spec audit
 
@@ -46,7 +50,7 @@ Namespaced keys, accepted as spec keys and `--key` options: `qemu.arch` (`x86_64
 
 ## Dry-run output
 
-Sections, each command one argument per line, `\n` escaped: `# prepare` (`qemu-img` overlay), `# share TAG` (one `virtiofsd` per share, virtiofs only), `# boot` (the `qemu-system-ARCH` line), `# cfg (the file /cfg/run in the guest)` (hostname, cwd, net, tty, pids, share, root, mount, tmpfs, env, argv). `@RUN@` is the per-cell runtime directory; the launcher replaces it with the run directory, writes the `# cfg` section to `cfg/run` and execs the rest. Goldens: `tests/golden/qemu/*.argv`, run by `tests/qemu_dryrun.sh` (`make test-qemu`).
+Sections, each command one argument per line, `\n` escaped: `# prepare` (`qemu-img` overlay), `# share TAG` (one `virtiofsd` per share, virtiofs only), `# boot` (the `qemu-system-ARCH` line), `# cfg (the file /cfg/run in the guest)` (hostname, cwd, net, tty, pids, share, root, mount, tmpfs, env, argv), and with a host cell `# host cell (...)`, one `key=value` per line (`root`, `juno`, `bind-ro`/`bind-rw` PATH at the same place, `dev`, `host-root`, `landlock-ro`/`landlock-rw`, `seccomp`, `net`, `publish`, `argv`); a host cell also adds `-sandbox` to `# boot` and shares a `host-ro` root from `/.juno-host`. `@RUN@` is the per-cell runtime directory; the launcher replaces it with the run directory, writes the `# cfg` section to `cfg/run` and execs the rest. Goldens: `tests/golden/qemu/*.argv`, run by `tests/qemu_dryrun.sh` (`make test-qemu`).
 
 ## Caveats
 
@@ -55,9 +59,10 @@ Sections, each command one argument per line, `\n` escaped: `# prepare` (`qemu-i
 - qemu: `juno exec` (and `juno_cell_exec`) runs a command in the running guest over a virtio-serial port, `juno.exec`, backed by a unix socket in the run directory, so it needs no vsock device and no privilege. The guest init forks an exec agent next to the payload; a command gets the cell's env and cwd, stdin, stdout and stderr as streams and its exit status. Commands run one at a time: concurrent callers wait their turn. A caller that hangs up has its command killed. There is no `exec -t` (tty) and no `--user` yet. The frames are in `src/qexec.h`.
 - qemu: with the default read-only host root, a bind's destination must already exist on the host (the guest cannot create a mount point in a read-only share); a destination under a `tmpfs` is created there.
 - qemu: `net = nat` is user-mode networking on the host; the nat network is not configured inside the guest yet.
-- qemu: the host `/` share for `host-ro` exposes the host's files read-only to the guest; prefer `qemu.image`.
+- qemu: the host `/` share for `host-ro` exposes the host's files read-only to the guest, and through `/.juno-host` to the host cell, `$HOME` included; prefer `qemu.image`, `root = image:NAME` or `root = dir:PATH`, which bind only their own paths.
 - qemu: virtiofs needs `virtiofsd` on the host; 9p does not, but is slower. The dry run does not check that any binary, kernel or path exists.
-- qemu: `juno_cell_pid` will be the supervisor process, which owns qemu and the virtiofsd children, not the payload.
+- qemu: `juno_cell_pid` is the supervisor process, which owns qemu and the virtiofsd children (through the host cell by default), not the payload.
+- qemu: the host cell needs what an ns cell needs (user namespaces; `pasta` for `net = nat`); where it cannot start, use `qemu.host-cell = off`.
 
 ## The docker backend
 

@@ -1,6 +1,8 @@
 /* Copyright 2026, Dario Casalinuovo.
  * SPDX-License-Identifier: LGPL-2.1-or-later */
 #include "juno.h"
+/* libjuno internal (src/qemu.c): the boot inside the qemu host cell */
+int juno_qemu_host(const char *rundir, const char *timeout_ms);
 #include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
@@ -195,7 +197,7 @@ static const char *const value_options[] = {
 	"root", "layer", "bind", "bind-ro", "bind-cow", "tmpfs", "net", "hostname", "env", "cwd", "mem", "pids",
 	"nofile", "cpu-weight", "timeout", "seccomp", "keep-cap", "landlock-ro", "landlock-rw", "init", "init-dumpable",
 	"publish", "restart", "backend", "qemu.arch", "qemu.machine", "qemu.kernel", "qemu.initrd",
-	"qemu.image", "qemu.share", "qemu.cpus", "qemu.image-cache", "docker.image", "max-restarts", "idmap", "user", "preset", "workspace", "broker",
+	"qemu.image", "qemu.share", "qemu.cpus", "qemu.image-cache", "qemu.host-cell", "docker.image", "max-restarts", "idmap", "user", "preset", "workspace", "broker",
 	"mem-fallback", "tmp-size", "run-size", "shm-size", "tmpfs-size", "log-max", "egress-deny",
 	"egress-allow", "egress-proxy-allow", "mask", "mask-opt", "policy", "egress-route",
 	"egress-route-header", "secret-source", "snapshot-include", "delegate", "delegate-max-cells", "delegate-max-mem",
@@ -2736,6 +2738,8 @@ int main(int argc, char **argv)
 	}
 	if (!strcmp(cmd, "rmtree"))
 		return cmd_rmtree(argc, argv);
+	if (!strcmp(cmd, "qemu-host") && argc == 4)	/* hidden: the qemu backend's host cell */
+		return juno_qemu_host(argv[2], argv[3]);
 	if (!strcmp(cmd, "image"))
 		return cmd_image(argc, argv);
 	if (!strcmp(cmd, "policy"))
