@@ -299,6 +299,10 @@ J --bind "$T/ro:/x" -- true; rc=$?
 J -- /nonexistent/prog 2>"$T/e.err"; rc=$?
 [ $rc -eq 127 ] && grep -q 'exec /nonexistent/prog' "$T/e.err"
 r=$?; chk start-failure-exec "rc=$rc (127, chroot's command not found): $(head -c 150 "$T/e.err")"
+"$JUNO" run --name dexec -d $H -- /nonexistent/prog 2>"$T/e.err"; rc=$?
+[ $rc -eq 127 ] && grep -q 'exec /nonexistent/prog' "$T/e.err"
+r=$?; chk start-failure-exec-detached "run -d: rc=$rc with the reason on stderr: $(head -c 150 "$T/e.err")"
+"$JUNO" rm -f dexec >/dev/null 2>&1
 
 # --- named cells -------------------------------------------------------
 RT=$JUNO_RUNTIME_DIR; DT=$JUNO_DATA_DIR

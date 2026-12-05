@@ -1,6 +1,6 @@
 # juno command line
 
-`juno` is a thin wrapper over libjuno. Exit status of `run` is the payload's (`128+N` for a signal), 124 on timeout, 125 when the cell could not start, 2 for usage errors.
+`juno` is a thin wrapper over libjuno. Exit status of `run` is the payload's (`128+N` for a signal), 124 on timeout, 125 when the cell could not start, 2 for usage errors. A payload that cannot be executed (missing from the root, or not executable) gives 127 or 126 with the reason on stderr, with or without `-d`.
 
 ## Commands
 

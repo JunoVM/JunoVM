@@ -2034,13 +2034,13 @@ int juno_run_named(const juno_spec *spec, const char *name, int detach)
 
 	close(report_pipe[1]);
 	waitpid(child, NULL, 0);
-	if (read(report_pipe[0], &rc, 4) == 4 && rc < 0) {
+	if (read(report_pipe[0], &rc, 4) == 4 && rc != 0) {	/* 126/127: the payload could not run */
 		ssize_t got = read(report_pipe[0], msg, sizeof msg - 1);
 
 		msg[got > 0 ? got : 0] = 0;
 	}
 	close(report_pipe[0]);
-	if (rc < 0)
+	if (rc)
 		juno_seterr("%s", msg);
 	return rc;
 }

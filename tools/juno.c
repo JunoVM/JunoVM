@@ -466,6 +466,16 @@ static int run_command(int argc, char **argv, juno_spec **owned)
 		*owned = NULL;
 		if (rc == 0 && json_mode)
 			print_started(args.name);
+		if (rc > 0 && args.detach) {	/* 126/127: the payload could not be executed */
+			char msg[600];
+
+			snprintf(msg, sizeof msg, "run: %s", juno_error()[0] ? juno_error() : "the command could not be executed");
+			if (json_mode)
+				json_error(-ENOEXEC, msg);
+			else
+				fprintf(stderr, "juno: %s\n", msg);
+			return rc;
+		}
 		return rc < 0 ? fail("run", rc) : rc;
 	}
 	if (args.detach) {
