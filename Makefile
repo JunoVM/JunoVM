@@ -47,10 +47,10 @@ build/juno-qinit: tools/qinit.c src/qexec.h
 # the guest initrd: /init is qinit, the rest is the skeleton the guest mounts on
 initrd: build/juno-initrd.img
 
-# image roots need overlayfs, cached layers virtio_blk and squashfs: the guest kernel's
+# image roots need overlayfs, cached layers virtio_blk and squashfs, net = nat virtio_net: the guest kernel's
 # modules are taken from JUNO_QEMU_MODULES
 JUNO_QEMU_MODULES ?= /lib/modules/$(shell uname -r)
-JUNO_QEMU_KO = fs/overlayfs/overlay drivers/block/virtio_blk fs/squashfs/squashfs
+JUNO_QEMU_KO = fs/overlayfs/overlay drivers/block/virtio_blk fs/squashfs/squashfs net/core/failover drivers/net/net_failover drivers/net/virtio_net
 
 build/juno-initrd.img: build/juno-qinit FORCE
 	rm -rf build/initrd.d
@@ -60,7 +60,7 @@ build/juno-initrd.img: build/juno-qinit FORCE
 	n=$${m##*/}; d=build/initrd.d/lib/modules/$$n.ko; \
 	ko=$$(ls "$(JUNO_QEMU_MODULES)"/kernel/$$m.ko* 2>/dev/null | head -1); \
 	case "$$ko" in \
-	"") echo "juno: no $$n.ko under $(JUNO_QEMU_MODULES): image roots may not boot (set JUNO_QEMU_MODULES)";; \
+	"") echo "juno: no $$n.ko under $(JUNO_QEMU_MODULES): image roots or net = nat may not boot (set JUNO_QEMU_MODULES)";; \
 	*.xz) xz -dc "$$ko" > $$d;; \
 	*.zst) zstd -qdc "$$ko" > $$d;; \
 	*.gz) gzip -dc "$$ko" > $$d;; \

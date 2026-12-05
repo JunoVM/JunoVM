@@ -13,6 +13,9 @@
 #include <poll.h>
 #include <signal.h>
 #include <net/if.h>
+#include <net/route.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -40,6 +43,11 @@
 #define MAX_DISK 26
 #define VALLEN 512
 #define P9DATA "trans=virtio,msize=262144"
+/* qemu user-mode networking (slirp, passt): the guest's fixed IPv4 address, gateway and DNS */
+#define NAT_ADDR "10.0.2.15"
+#define NAT_MASK "255.255.255.0"
+#define NAT_GW "10.0.2.2"
+#define NAT_DNS "10.0.2.3"
 #define PATH_DEF "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 struct mnt { char tag[64]; char dst[256]; int ro; };
@@ -249,7 +257,8 @@ static void print_plan(const struct cfg *c)
 		printf("mount %s %s %s\n", c->mnts[i].tag, c->mnts[i].dst, c->mnts[i].ro ? "ro" : "rw");
 	if (c->hostname[0]) printf("hostname %s\n", c->hostname);
 	if (c->cwd[0]) printf("cwd %s\n", c->cwd);
-	if (c->net[0]) printf("net %s\n", c->net);
+	if (!strcmp(c->net, "nat")) printf("net nat " NAT_ADDR "/24 gw " NAT_GW " dns " NAT_DNS "\n");
+	else if (c->net[0]) printf("net %s\n", c->net);
 	for (int i = 0; i < c->nenv; i++) printf("env %s\n", c->envs[i]);
 	if (!strcmp(c->inner, "ns")) puts("inner ns user mount pid ipc uts");
 	fputs("exec", stdout);
@@ -333,7 +342,7 @@ static void move_into(const char *src)
 
 /* fs (a /proc/filesystems name) or the driver dir drv, else MODDIR NAME.ko from the initrd:
  * modules in the stock guest kernel */
-static void load_module(const char *name, const char *fs, const char *drv)
+static void load_module(const char *why, const char *name, const char *fs, const char *drv, int optional)
 {
 	char line[128], ko[64], msg[256];
 	FILE *f;
@@ -348,9 +357,10 @@ static void load_module(const char *name, const char *fs, const char *drv)
 	if (have || (drv && !access(drv, F_OK))) return;
 	snprintf(ko, sizeof ko, MODDIR "%s.ko", name);
 	if ((fd = open(ko, O_RDONLY | O_CLOEXEC)) < 0) {
+		if (errno == ENOENT && optional) return;
 		if (errno == ENOENT) {
-			snprintf(msg, sizeof msg, "root=overlay: the kernel has no %s and the initrd has no %s"
-				 " (rebuild it: make initrd JUNO_QEMU_MODULES=/lib/modules/VERSION)", name, ko);
+			snprintf(msg, sizeof msg, "%s: the kernel has no %s and the initrd has no %s"
+				 " (rebuild it: make initrd JUNO_QEMU_MODULES=/lib/modules/VERSION)", why, name, ko);
 			fail(msg);
 		}
 		fail_errno(ko);
@@ -365,10 +375,10 @@ static void mount_overlay(const struct cfg *c)
 	char tag[16], dir[64], *opts;
 	size_t len = 128 + (size_t)c->root_layers * 24, used;
 
-	load_module("overlay", "overlay", NULL);
+	load_module("root=overlay", "overlay", "overlay", NULL, 0);
 	if (c->layer_blk) {
-		load_module("virtio_blk", NULL, "/sys/bus/virtio/drivers/virtio_blk");
-		load_module("squashfs", "squashfs", NULL);
+		load_module("root=overlay", "virtio_blk", NULL, "/sys/bus/virtio/drivers/virtio_blk", 0);
+		load_module("root=overlay", "squashfs", "squashfs", NULL, 0);
 	}
 	if (!(opts = malloc(len))) fail("out of memory");
 	used = (size_t)snprintf(opts, len, "userxattr,upperdir=/ovl/upper,workdir=/ovl/work,lowerdir=");
@@ -405,6 +415,91 @@ static void loopback_up(void)
 	close(fd);
 }
 
+/* net=nat: virtio_net (and the failover modules it needs) from the initrd unless built in */
+static void nat_modules(void)
+{
+	if (!access("/sys/bus/virtio/drivers/virtio_net", F_OK)) return;
+	load_module("net=nat", "failover", NULL, "/sys/module/failover", 1);
+	load_module("net=nat", "net_failover", NULL, "/sys/module/net_failover", 1);
+	load_module("net=nat", "virtio_net", NULL, "/sys/bus/virtio/drivers/virtio_net", 0);
+}
+
+/* the first interface other than lo; the NIC may show up a moment after the driver loads */
+static void nat_ifname(char *name, size_t n)
+{
+	for (int tries = 0; tries < 200; tries++) {
+		DIR *d = opendir("/sys/class/net");
+		struct dirent *e;
+
+		name[0] = 0;
+		while (d && (e = readdir(d)))
+			if (e->d_name[0] != '.' && strcmp(e->d_name, "lo") && strlen(e->d_name) < n) {
+				snprintf(name, n, "%s", e->d_name);
+				break;
+			}
+		if (d) closedir(d);
+		if (name[0]) return;
+		usleep(10000);
+	}
+	fail("net=nat: no network interface appeared (is virtio-net on the qemu line?)");
+}
+
+static void set_sin(struct sockaddr *sa, const char *ip)
+{
+	struct sockaddr_in *sin = (struct sockaddr_in *)sa;
+
+	memset(sin, 0, sizeof *sin);
+	sin->sin_family = AF_INET;
+	inet_pton(AF_INET, ip, &sin->sin_addr);
+}
+
+/* the link up with the fixed address, the default route through the gateway */
+static void nat_up(void)
+{
+	struct ifreq ifr;
+	struct rtentry rt;
+	char name[IFNAMSIZ];
+	int fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+
+	if (fd < 0) fail_errno("socket");
+	nat_ifname(name, sizeof name);
+	memset(&ifr, 0, sizeof ifr);
+	memcpy(ifr.ifr_name, name, strlen(name) + 1);
+	set_sin(&ifr.ifr_addr, NAT_ADDR);
+	if (ioctl(fd, SIOCSIFADDR, &ifr) < 0) fail_errno("net=nat: SIOCSIFADDR");
+	set_sin(&ifr.ifr_netmask, NAT_MASK);
+	if (ioctl(fd, SIOCSIFNETMASK, &ifr) < 0) fail_errno("net=nat: SIOCSIFNETMASK");
+	if (ioctl(fd, SIOCGIFFLAGS, &ifr) < 0) fail_errno("net=nat: SIOCGIFFLAGS");
+	ifr.ifr_flags |= IFF_UP | IFF_RUNNING;
+	if (ioctl(fd, SIOCSIFFLAGS, &ifr) < 0) fail_errno("net=nat: SIOCSIFFLAGS");
+	memset(&rt, 0, sizeof rt);
+	set_sin(&rt.rt_dst, "0.0.0.0");
+	set_sin(&rt.rt_genmask, "0.0.0.0");
+	set_sin(&rt.rt_gateway, NAT_GW);
+	rt.rt_flags = RTF_UP | RTF_GATEWAY;
+	rt.rt_dev = name;
+	if (ioctl(fd, SIOCADDRT, &rt) < 0 && errno != EEXIST) fail_errno("net=nat: default route");
+	close(fd);
+}
+
+/* the guest's resolver: a file in the initrd bound over the root's /etc/resolv.conf when that is
+ * a plain file; a symlink (systemd-resolved) or none is left alone, said on stderr */
+static void nat_resolv(void)
+{
+	struct stat st;
+	FILE *f;
+
+	if (lstat("/newroot/etc/resolv.conf", &st) < 0 || !S_ISREG(st.st_mode)) {
+		fprintf(stderr, "qinit: net=nat: /etc/resolv.conf is not a plain file, DNS " NAT_DNS " not set\n");
+		return;
+	}
+	if (!(f = fopen("/resolv.conf", "w"))) fail_errno("/resolv.conf");
+	fputs("nameserver " NAT_DNS "\n", f);
+	if (fclose(f) != 0) fail_errno("/resolv.conf");
+	if (mount("/resolv.conf", "/newroot/etc/resolv.conf", NULL, MS_BIND, NULL) < 0)
+		fail_errno("net=nat: bind /etc/resolv.conf");
+	mount(NULL, "/newroot/etc/resolv.conf", NULL, MS_REMOUNT | MS_BIND | MS_RDONLY, NULL);
+}
 
 /* the exec agent: commands the host sends on the juno.exec port run next to the payload */
 static int find_port(char *dev, size_t n)
@@ -688,6 +783,10 @@ static void run(void)
 			fail_errno(dst);
 	for (int i = 0; i < c->nmnt; i++)
 		mount_tag(c->mnts[i].tag, newroot(dst, sizeof dst, c->mnts[i].dst), c->mnts[i].ro, c);
+	if (!strcmp(c->net, "nat")) {
+		nat_modules();	/* the modules live in the initrd, gone after the switch */
+		nat_resolv();
+	}
 	move_into("/dev");
 	move_into("/proc");
 	move_into("/sys");
@@ -700,7 +799,7 @@ static void run(void)
 	if (chdir(c->cwd[0] ? c->cwd : "/") < 0 && chdir("/") < 0) fail_errno("chdir");
 	if (c->hostname[0] && sethostname(c->hostname, strlen(c->hostname)) < 0) fail_errno("sethostname");
 	loopback_up();
-	if (!strcmp(c->net, "nat")) fprintf(stderr, "qinit: nat not configured yet\n");
+	if (!strcmp(c->net, "nat")) nat_up();
 	/* the exec agent, then the command */
 	agent = fork();
 	if (!agent) exec_agent();

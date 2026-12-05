@@ -13,6 +13,8 @@ Measured on a host with a loopback-only service, a wildcard service and a LAN ad
 
 IPv4 only (`pasta -4`). Inbound connections to a `nat` cell are not forwarded; use `--publish`.
 
+The qemu backend's `net = nat` is qemu's user-mode network (`-netdev user`, IPv4 only) with a `virtio-net` NIC. The guest init loads `virtio_net` (and `failover`, `net_failover`) from the initrd when the kernel lacks it (`make initrd JUNO_QEMU_MODULES=...`), brings the first non-`lo` interface up as 10.0.2.15/24 with the default route through 10.0.2.2, and binds a `nameserver 10.0.2.3` file over `/etc/resolv.conf` when the guest root has a plain file there (a symlink or none is left alone, said on the console). With the host cell (the default) qemu runs inside a `nat` cell: the guest's traffic leaves through the cell, under the cell's egress policy (the host, its loopback and the private ranges stay out), and `publish = [ADDR:]H:C` becomes the cell's `publish = ADDR:H:H` plus `hostfwd` from the cell's 127.0.0.1:H to the guest's C. With `qemu.host-cell = off` qemu runs on the host and the guest's 10.0.2.2 is the host's loopback. Tests: the real boots in `tests/qemu_image.sh` (`nat-out`, `nat-publish`, with `JUNO_QEMU_KERNEL`).
+
 ## Shared networks
 
 `juno run --net shared:demo --name s1 -d -- sleep 20` starts a holder process; `juno net ls` shows it:

@@ -137,6 +137,37 @@ else
 fi
 make -s -C "$ROOT" initrd ${JUNO_QEMU_MODULES:+JUNO_QEMU_MODULES=$JUNO_QEMU_MODULES} > /dev/null 2>&1
 
+# net = nat end to end. Out: with the host cell off, the guest's 10.0.2.2 is the host's
+# loopback, so it reaches a host listener there (in the host cell the cell's nat policy keeps
+# the host and private ranges out, as for any nat cell). In: a published guest port answers on
+# the host through the host cell (publish H:C -> cell H:H -> hostfwd)
+HP=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+GP=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+mkdir -p "$T/www"
+echo hostok > "$T/www/f"
+python3 -m http.server -b 127.0.0.1 -d "$T/www" "$HP" > "$T/http.log" 2>&1 &
+hpid=$!
+EXTRA_CLEANUP="kill $hpid 2>/dev/null; $EXTRA_CLEANUP"
+boot "busybox wget -q -O - http://10.0.2.2:$HP/f" "$T/out-nat" --qemu.image-cache off --qemu.host-cell off --net nat
+kill "$hpid" 2>/dev/null
+out=$(tr -d '\r' < "$T/out-nat")
+[ $r -eq 0 ] && has hostok; r=$?
+chk nat-out "the guest reaches a host listener through 10.0.2.2$( [ $r -ne 0 ] && printf ': %s' "$(printf '%s\n' "$out" | grep -v virtiofsd | tail -c 300 | tr '\n' ' ')")"
+
+( for _ in $(seq 120); do
+	curl -s -m 2 "http://127.0.0.1:$GP/" > "$T/pub.out" 2>/dev/null && grep -q pubok "$T/pub.out" && break
+	sleep 0.5
+done ) &
+cpid=$!
+# the guest serves for 30 s at most; the poll above is done well before
+boot "busybox mkdir -p /w; echo pubok > /w/index.html; busybox httpd -p 8080 -h /w; busybox sleep 30" \
+	"$T/out-pub" --qemu.image-cache off --net nat --publish "$GP:8080" &
+bpid=$!
+wait "$cpid"
+wait "$bpid"
+grep -q pubok "$T/pub.out" 2>/dev/null; r=$?
+chk nat-publish "a published guest port (127.0.0.1:$GP -> 8080) answers on the host through the host cell"
+
 # image rm takes the cache of the layers it removes
 "$JUNO" image rm demo > /dev/null 2>&1
 [ -z "$(ls -A "$Q" 2>/dev/null)" ]; r=$?

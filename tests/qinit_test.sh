@@ -28,7 +28,7 @@ tmpfs /tmp
 mount home /home rw
 hostname juno-guest
 cwd /home/juno
-net nat
+net nat 10.0.2.15/24 gw 10.0.2.2 dns 10.0.2.3
 env PATH=/bin
 env HOME=/home/juno
 exec /bin/sh -c "echo hi"

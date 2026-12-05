@@ -662,7 +662,7 @@ static int qemu_probe(char *report, size_t len)
 		"caveat: fd passing is copied as streams; pass_fd is rejected\n"
 		"caveat: host-ro root shares the host / read-only; image roots are an overlay in the guest; overlay roots, masks, nesting, user, idmap, keep-cap are rejected\n"
 		"caveat: net = nat only (user-mode); nat:lan, nat:host, host and shared are rejected; publish becomes hostfwd\n"
-		"caveat: that nat network is not configured inside the guest yet\n"
+		"caveat: the guest's nat interface is 10.0.2.15/24, gateway 10.0.2.2, DNS 10.0.2.3 (IPv4 only); in the host cell the cell's nat policy applies, with qemu.host-cell = off 10.0.2.2 is the host's loopback\n"
 		"caveat: egress policy, proxy routes and secrets are ns-only: a guest is not a namespace\n"
 		"caveat: pids and the working environment are enforced by the guest init, timeout and restart by the host\n"
 		"caveat: the payload is guest root unless qemu.inner = ns (an ns cell in the guest, root only in its own user namespace)\n"

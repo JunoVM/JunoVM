@@ -38,7 +38,7 @@ With `qemu.host-cell = on` (the default) the supervisor stays on the host and st
 | `mem`, `pids` | neutral | cgroup | `-m` (min 64M, default 512M); pids enforced by guest init |
 | `timeout`, `restart`, `max-restarts`, `log-max`, `policy` | neutral | yes | host side, unchanged |
 | `net = none` | neutral | yes | no NIC |
-| `net = nat`, `publish` | neutral | pasta | user-mode network, `hostfwd`; publish needs nat |
+| `net = nat`, `publish` | neutral | pasta | user-mode network, `hostfwd`, guest eth 10.0.2.15/24 set by the guest init; publish needs nat |
 | `seccomp = default / off` | ns-only | filter | ignored (caveat: the VM is the boundary) |
 | `seccomp = strict / allowlist` | ns-only | yes | rejected (the agent preset's `strict`: caveat) |
 | `landlock-*`, `idmap = full` | ns-only | yes | rejected (with a preset: caveats) |
@@ -63,7 +63,7 @@ Sections, each command one argument per line, `\n` escaped: `# prepare` (`qemu-i
 - qemu: the console is the serial line: the guest's stdout comes out of `juno run` line by line.
 - qemu: `juno exec` (and `juno_cell_exec`) runs a command in the running guest over a virtio-serial port, `juno.exec`, backed by a unix socket in the run directory, so it needs no vsock device and no privilege. The guest init forks an exec agent next to the payload; a command gets the cell's env and cwd, stdin, stdout and stderr as streams and its exit status. Commands run one at a time: concurrent callers wait their turn. A caller that hangs up has its command killed. There is no `exec -t` (tty) and no `--user` yet. The frames are in `src/qexec.h`.
 - qemu: with the default read-only host root, a bind's destination must already exist on the host (the guest cannot create a mount point in a read-only share); a destination under a `tmpfs` is created there.
-- qemu: `net = nat` is user-mode networking on the host; the nat network is not configured inside the guest yet.
+- qemu: `net = nat` is user-mode networking; in the host cell the guest reaches what a `nat` cell reaches (the public internet: the host, its loopback and the private ranges stay out), with `qemu.host-cell = off` its 10.0.2.2 is the host's loopback.
 - qemu: the host `/` share for `host-ro` exposes the host's files read-only to the guest, and through `/.juno-host` to the host cell, `$HOME` included; prefer `qemu.image`, `root = image:NAME` or `root = dir:PATH`, which bind only their own paths.
 - qemu: virtiofs needs `virtiofsd` on the host; 9p does not, but is slower. The dry run does not check that any binary, kernel or path exists.
 - qemu: `juno_cell_pid` is the supervisor process, which owns qemu and the virtiofsd children (through the host cell by default), not the payload.
