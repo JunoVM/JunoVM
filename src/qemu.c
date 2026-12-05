@@ -221,8 +221,6 @@ static int qemu_validate(const juno_spec *s)
 		return refuse("root = overlay", "is ns-only (use root = dir:PATH or qemu.image)");
 	if (s->net == JUNO_NET_HOST || s->net == JUNO_NET_SHARED)
 		return refuse(s->net == JUNO_NET_HOST ? "net = host" : "net = shared", "is ns-only (use none or nat)");
-	if (s->net == JUNO_NET_NAT && (s->nat_lan || s->nat_host))
-		return refuse("net = nat:lan / nat:host", "is ns-only");
 	if (s->npubs && s->net != JUNO_NET_NAT)
 		return refuse("publish", "needs net = nat");
 	for (int i = 0; i < s->nmounts; i++) {
@@ -556,7 +554,8 @@ static int qemu_gen(const juno_spec *s, FILE *out, const char *const *accels, bo
 			used += (size_t)n;
 		}
 		out_arg(out, "-netdev");
-		out_arg(out, "user,id=net0,ipv4=on,ipv6=off%s", fwd);
+		out_arg(out, "user,id=net0,ipv4=on,ipv6=off,net=10.0.3.0/24,host=10.0.3.2,dns=10.0.3.3%s",
+			fwd);
 		out_arg(out, "-device");
 		out_arg(out, "virtio-net-%s,netdev=net0", bus);
 	}
@@ -665,7 +664,9 @@ static void host_cell_section(const juno_spec *s, FILE *out, const struct share 
 		if (!sh[i].ro)
 			out_arg(out, "landlock-rw=%s", sh[i].path);
 	out_arg(out, "seccomp=file:@RUN@/seccomp");
-	out_arg(out, "net=%s", s->net == JUNO_NET_NAT ? "nat" : "none");
+	/* the same nat mode: slirp's outbound from inside this cell reaches the host or the LAN */
+	out_arg(out, "net=%s", s->net != JUNO_NET_NAT ? "none" :
+		 s->nat_host ? "nat:host" : s->nat_lan ? "nat:lan" : "nat");
 	for (int i = 0; i < s->npubs; i++) {
 		unsigned a, b, c, d, hp, cp;
 
@@ -696,8 +697,8 @@ static int qemu_probe(char *report, size_t len)
 		"caveat: no seccomp or landlock inside the guest; the VM is the boundary (seccomp = default/off accepted and ignored)\n"
 		"caveat: fd passing is copied as streams; pass_fd is rejected\n"
 		"caveat: host-ro root shares the host / read-only; image roots are an overlay in the guest; overlay roots, masks, nesting, user, idmap, keep-cap are rejected\n"
-		"caveat: net = nat only (user-mode); nat:lan, nat:host, host and shared are rejected; publish becomes hostfwd\n"
-		"caveat: the guest's nat interface is 10.0.2.15/24, gateway 10.0.2.2, DNS 10.0.2.3 (IPv4 only); in the host cell the cell's nat policy applies, with qemu.host-cell = off 10.0.2.2 is the host's loopback\n"
+		"caveat: net = nat only (user-mode); nat:lan and nat:host give the host cell that mode (with qemu.host-cell = off they behave like nat), host and shared are rejected; publish becomes hostfwd\n"
+		"caveat: the guest's nat interface is 10.0.3.15/24, gateway 10.0.3.2, DNS 10.0.3.3 (IPv4 only); in the host cell the cell's nat policy applies, with qemu.host-cell = off 10.0.3.2 is the host's loopback\n"
 		"caveat: egress policy, proxy routes and secrets are ns-only: a guest is not a namespace\n"
 		"caveat: pids and the working environment are enforced by the guest init, timeout and restart by the host\n"
 		"caveat: the payload is guest root unless qemu.inner = ns (an ns cell in the guest, root only in its own user namespace)\n"
@@ -1740,7 +1741,8 @@ static int host_spec(const struct boot_cmds *b, const char *juno, bool kvm, juno
 		} else if (KEY("seccomp"))
 			rc = juno_spec_set_option(h, "seccomp", v);
 		else if (KEY("net"))
-			rc = juno_spec_set_net(h, !strcmp(v, "nat") ? JUNO_NET_NAT : JUNO_NET_NONE, NULL);
+			rc = juno_spec_set_net(h, !strncmp(v, "nat", 3) ? JUNO_NET_NAT : JUNO_NET_NONE,
+						strncmp(v, "nat:", 4) ? NULL : v + 4);
 		else if (KEY("publish"))
 			rc = juno_spec_add_publish(h, v);
 		else if (KEY("argv"))

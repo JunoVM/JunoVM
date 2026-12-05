@@ -137,7 +137,7 @@ else
 fi
 make -s -C "$ROOT" initrd ${JUNO_QEMU_MODULES:+JUNO_QEMU_MODULES=$JUNO_QEMU_MODULES} > /dev/null 2>&1
 
-# net = nat end to end. Out: with the host cell off, the guest's 10.0.2.2 is the host's
+# net = nat end to end. Out: with the host cell off, the guest's 10.0.3.2 is the host's
 # loopback, so it reaches a host listener there (in the host cell the cell's nat policy keeps
 # the host and private ranges out, as for any nat cell). In: a published guest port answers on
 # the host through the host cell (publish H:C -> cell H:H -> hostfwd)
@@ -148,11 +148,17 @@ echo hostok > "$T/www/f"
 python3 -m http.server -b 127.0.0.1 -d "$T/www" "$HP" > "$T/http.log" 2>&1 &
 hpid=$!
 EXTRA_CLEANUP="kill $hpid 2>/dev/null; $EXTRA_CLEANUP"
-boot "busybox wget -q -O - http://10.0.2.2:$HP/f" "$T/out-nat" --qemu.image-cache off --qemu.host-cell off --net nat
-kill "$hpid" 2>/dev/null
+boot "busybox wget -q -O - http://10.0.3.2:$HP/f" "$T/out-nat" --qemu.image-cache off --qemu.host-cell off --net nat
 out=$(tr -d '\r' < "$T/out-nat")
 [ $r -eq 0 ] && has hostok; r=$?
-chk nat-out "the guest reaches a host listener through 10.0.2.2$( [ $r -ne 0 ] && printf ': %s' "$(printf '%s\n' "$out" | grep -v virtiofsd | tail -c 300 | tr '\n' ' ')")"
+chk nat-out "the guest reaches a host listener through 10.0.3.2$( [ $r -ne 0 ] && printf ': %s' "$(printf '%s\n' "$out" | grep -v virtiofsd | tail -c 300 | tr '\n' ' ')")"
+# nat:host gives the host cell that mode: the guest reaches the host's loopback through the
+# cell's gateway 10.0.2.2 (slirp connects from inside the cell, pasta maps it to the host)
+boot "busybox wget -q -O - http://10.0.2.2:$HP/f" "$T/out-nathost" --qemu.image-cache off --net nat:host
+kill "$hpid" 2>/dev/null
+out=$(tr -d '\r' < "$T/out-nathost")
+[ $r -eq 0 ] && has hostok; r=$?
+chk nat-host-cell "nat:host: the guest reaches a host loopback listener through the host cell's 10.0.2.2$( [ $r -ne 0 ] && printf ': %s' "$(printf '%s\n' "$out" | grep -v virtiofsd | tail -c 300 | tr '\n' ' ')")"
 
 ( for _ in $(seq 120); do
 	curl -s -m 2 "http://127.0.0.1:$GP/" > "$T/pub.out" 2>/dev/null && grep -q pubok "$T/pub.out" && break

@@ -68,7 +68,7 @@ socket,id=exec,path=@RUN@/exec.sock,server=on,wait=off
 -device
 virtserialport,chardev=exec,name=juno.exec
 -netdev
-user,id=net0,ipv4=on,ipv6=off
+user,id=net0,ipv4=on,ipv6=off,net=10.0.3.0/24,host=10.0.3.2,dns=10.0.3.3
 -device
 virtio-net-pci,netdev=net0
 

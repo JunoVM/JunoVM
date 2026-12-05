@@ -67,7 +67,6 @@ reject image-missing "nope" --root image:nope
 reject image-badname "image" --root image:../x
 reject image-qcow2 "cannot combine" --root image:demo --qemu.image /x.qcow2
 reject net-host "net = host" --net host
-reject nat-lan "nat:lan" --net nat:lan
 reject egress "egress-deny" --net nat --egress-deny 10.0.0.0/8
 reject publish-no-nat "needs net = nat" --publish 8080:80
 reject delegate "'delegate' is ns-only" --delegate
@@ -98,6 +97,21 @@ chk inner-off-default "qemu.inner = off writes no inner= line"
 out=$("$JUNO" run --backend qemu --qemu.kernel /k --qemu.initrd /i --qemu.inner ns --dry-run --quiet -- /bin/true 2>/dev/null)
 printf '%s\n' "$out" | grep -qx 'inner=ns'; r=$?
 chk inner-ns-cfg "--qemu.inner ns writes inner=ns into the cfg"
+
+# net = nat:host/nat:lan: accepted, the host cell gets the same mode, slirp runs on 10.0.3.0/24
+nat_mode() {
+	local mode=$1 out rc r
+
+	out=$("$JUNO" run --backend qemu --qemu.kernel /k --qemu.initrd /i --net "$mode" \
+		--dry-run --quiet -- /bin/true 2>/dev/null); rc=$?
+	r=0; [ $rc -eq 0 ] || r=1
+	printf '%s\n' "$out" | grep -qx "net=$mode" || r=1
+	printf '%s\n' "$out" | grep -q 'net=10.0.3.0/24,host=10.0.3.2,dns=10.0.3.3' || r=1
+	printf '%s\n' "$out" | grep -qx 'net=nat' || r=1
+	chk "net-$mode" "accepted (rc=$rc): the host cell says net=$mode, the guest keeps net=nat, netdev on 10.0.3.0/24"
+}
+nat_mode nat:host
+nat_mode nat:lan
 
 # no kernel: a clear error
 err=$("$JUNO" run --backend qemu --dry-run --quiet -- /bin/true 2>&1 >/dev/null)

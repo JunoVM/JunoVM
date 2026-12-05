@@ -86,7 +86,7 @@ Which keys each backend accepts. `refused` stops a start with an error naming th
 | `pristine-root` | yes | refused | ns-only (chroot options) |
 | `ctty` | yes | refused | ns-only (chroot options) |
 | `tmpfs` | yes | yes | mounted by the guest init |
-| `net` | yes | caveat | `none` and `nat` map (user-mode); `host`, `shared` and `nat:lan`/`nat:host` are refused |
+| `net` | yes | caveat | `none`, `nat`, `nat:lan` and `nat:host` map (user-mode; the mode is the host cell's policy, host-cell `off` behaves like `nat`); `host` and `shared` are refused |
 | `egress-deny` | yes | refused | ns-only (pasta rules) |
 | `egress-allow` | yes | refused | ns-only (pasta rules) |
 | `egress-proxy-allow` | yes | refused | not supported yet |

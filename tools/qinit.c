@@ -43,11 +43,12 @@
 #define MAX_DISK 26
 #define VALLEN 512
 #define P9DATA "trans=virtio,msize=262144"
-/* qemu user-mode networking (slirp, passt): the guest's fixed IPv4 address, gateway and DNS */
-#define NAT_ADDR "10.0.2.15"
+/* qemu user-mode networking (slirp): the guest's fixed IPv4 address, gateway and DNS; 10.0.3.0/24
+ * (not slirp's 10.0.2.0/24 default) keeps it apart from the host cell's own 10.0.2.x */
+#define NAT_ADDR "10.0.3.15"
 #define NAT_MASK "255.255.255.0"
-#define NAT_GW "10.0.2.2"
-#define NAT_DNS "10.0.2.3"
+#define NAT_GW "10.0.3.2"
+#define NAT_DNS "10.0.3.3"
 #define PATH_DEF "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 struct mnt { char tag[64]; char dst[256]; int ro; };
