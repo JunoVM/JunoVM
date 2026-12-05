@@ -8,7 +8,7 @@ A preset must not make the backend refuse: when the spec carries one (`preset-ap
 
 ## Backend options
 
-Namespaced keys, accepted as spec keys and `--key` options: `qemu.arch` (`x86_64`, `aarch64`; default the host), `qemu.machine` (default `q35`, `virt` on aarch64; `microvm` only with a kernel that has virtio-mmio built in), `qemu.kernel` and `qemu.initrd` (absolute paths, both required, no comma), `qemu.image` (a qcow2 root image, run through a throwaway overlay), `qemu.share` (`virtiofs` default, or `9p`), `qemu.cpus` (1-256, default 1), `qemu.image-cache` (`on` default, `off`; see Image roots below), `qemu.host-cell` (`on` default, `off`; see Host cell below). The `ns` backend rejects every `qemu.*` key. `docker.image` (an image REF in the local daemon) belongs to the docker backend alone.
+Namespaced keys, accepted as spec keys and `--key` options: `qemu.arch` (`x86_64`, `aarch64`; default the host), `qemu.machine` (default `q35`, `virt` on aarch64; `microvm` only with a kernel that has virtio-mmio built in), `qemu.kernel` and `qemu.initrd` (absolute paths, both required, no comma), `qemu.image` (a qcow2 root image, run through a throwaway overlay), `qemu.share` (`virtiofs` default, or `9p`), `qemu.cpus` (1-256, default 1), `qemu.image-cache` (`on` default, `off`; see Image roots below), `qemu.host-cell` (`on` default, `off`; see Host cell below), `qemu.inner` (`off` default, `ns`; see Inner cell below). The `ns` backend rejects every `qemu.*` key. `docker.image` (an image REF in the local daemon) belongs to the docker backend alone.
 
 ## Image roots
 
@@ -17,6 +17,10 @@ Namespaced keys, accepted as spec keys and `--key` options: `qemu.arch` (`x86_64
 ## Host cell
 
 With `qemu.host-cell = on` (the default) the supervisor stays on the host and starts an ns cell for qemu, `virtiofsd` and `qemu-img`; inside, the hidden `juno qemu-host RUNDIR TIMEOUT_MS` reads `RUNDIR/cmds` (the dry run's sections, commands resolved to absolute paths on the host) and runs the boot. The cell: `root = host-ro`, the run directory bound read-write at its own path, `/dev/kvm` when the boot uses it, the kernel, initrd, qcow2 image, layer disks and the commands bound read-only, every share's path bound with its own mode, and the host `/` (the share of a `host-ro` root) bound read-only at `/.juno-host`. On top: Landlock (read everywhere, write only the run directory, the read-write shares, `/dev/kvm` and `/dev/null`), `seccomp = file:RUNDIR/seccomp` (the allowlist profile plus what a boot was seen to need: `preadv2`, `pwritev2`, `syncfs`), the caller's uid instead of root (virtiofsd as root wants capabilities the cell lacks), and qemu's own `-sandbox on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny` when the qemu binary takes it. `net = nat` makes the cell `nat` too, and each `publish = [ADDR:]H:C` becomes the cell's `publish = ADDR:H:H` with qemu's `hostfwd` on the cell's `127.0.0.1:H`, so a non-loopback address is bound by the host side. The juno binary is found as `$JUNO_BIN`, the running program when it is `juno`, or next to `juno-init`; a libjuno program that finds none is refused with a hint to set `JUNO_BIN` or `qemu.host-cell = off`. `off` runs everything on the host as before (`tests/qemu_boot.sh` uses it: its fakes write into the test directory). Tests: `tests/qemu_hostcell.sh`.
+
+## Inner cell
+
+`qemu.inner = ns` puts `inner=ns` in the guest's `/cfg/run`: the guest init (`tools/qinit.c`, no libjuno in the initrd) runs the payload, and every exec command, in a small cell of its own instead of as guest root. It drops to the owner of the working directory (uid 65534 when that is root; on a share that is the host user), creates user, mount, pid, ipc and uts namespaces with that one id mapped to 0, sets `no_new_privs`, and runs the command as pid 1 of the new pid namespace with its own `/proc`. The network namespace is the guest's, so `net = nat` works unchanged. The guest init enters its root with a switch_root (move onto `/`, then chroot), since a chrooted process may not create a user namespace. Default `off`: the payload is guest root. As a pid namespace init the payload ignores signals it has no handler for, except `SIGKILL`. Tests: `tests/qinit_test.sh`, `tests/qemu_dryrun.sh`, and a real boot in `tests/qemu_image.sh` (`JUNO_QEMU_KERNEL`).
 
 ## Spec audit
 
@@ -27,6 +31,7 @@ With `qemu.host-cell = on` (the default) the supervisor stays on the host and st
 | `root = dir:PATH` | neutral | yes | read-write share of PATH |
 | `qemu.image` | qemu option | rejected | root disk (qcow2 overlay) |
 | `qemu.image-cache` | qemu option | rejected | squashfs layer disks for image roots (`on`/`off`) |
+| `qemu.inner` | qemu option | rejected | the payload in an in-guest ns cell (`ns`/`off`) |
 | `docker.image` | docker option | rejected | rejected (the docker backend's root image) |
 | `bind`, `bind-ro` | neutral | yes | one share each, read-only enforced by the host |
 | `tmpfs` | neutral | yes | tmpfs mounted by the guest init |

@@ -197,7 +197,7 @@ static const char *const value_options[] = {
 	"root", "layer", "bind", "bind-ro", "bind-cow", "tmpfs", "net", "hostname", "env", "cwd", "mem", "pids",
 	"nofile", "cpu-weight", "timeout", "seccomp", "keep-cap", "landlock-ro", "landlock-rw", "init", "init-dumpable",
 	"publish", "restart", "backend", "qemu.arch", "qemu.machine", "qemu.kernel", "qemu.initrd",
-	"qemu.image", "qemu.share", "qemu.cpus", "qemu.image-cache", "qemu.host-cell", "docker.image", "max-restarts", "idmap", "user", "preset", "workspace", "broker",
+	"qemu.image", "qemu.share", "qemu.cpus", "qemu.image-cache", "qemu.host-cell", "qemu.inner", "docker.image", "max-restarts", "idmap", "user", "preset", "workspace", "broker",
 	"mem-fallback", "tmp-size", "run-size", "shm-size", "tmpfs-size", "log-max", "egress-deny",
 	"egress-allow", "egress-proxy-allow", "mask", "mask-opt", "policy", "egress-route",
 	"egress-route-header", "secret-source", "snapshot-include", "delegate", "delegate-max-cells", "delegate-max-mem",

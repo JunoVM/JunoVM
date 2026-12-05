@@ -79,6 +79,16 @@ reject bad-backend "unknown backend 'vmware'" --backend vmware
 reject bad-cpus "bad value" --qemu.cpus 0
 reject bad-machine "bad value" --qemu.machine 'a,b'
 reject bad-host-cell "bad value" --qemu.host-cell maybe
+reject bad-inner "bad value" --qemu.inner root
+err=$("$JUNO" run --qemu.inner ns -- /bin/true 2>&1 >/dev/null)
+case $err in *"belongs to the qemu backend"*) ok ns-refuses-inner "$err";; *) bad ns-refuses-inner "$err";; esac
+# inner = off is the default: the cfg says nothing; ns adds inner=ns to it
+out=$("$JUNO" run --backend qemu --qemu.kernel /k --qemu.initrd /i --qemu.inner off --dry-run --quiet -- /bin/true 2>/dev/null)
+! printf '%s\n' "$out" | grep -q '^inner='; r=$?
+chk inner-off-default "qemu.inner = off writes no inner= line"
+out=$("$JUNO" run --backend qemu --qemu.kernel /k --qemu.initrd /i --qemu.inner ns --dry-run --quiet -- /bin/true 2>/dev/null)
+printf '%s\n' "$out" | grep -qx 'inner=ns'; r=$?
+chk inner-ns-cfg "--qemu.inner ns writes inner=ns into the cfg"
 
 # no kernel: a clear error
 err=$("$JUNO" run --backend qemu --dry-run --quiet -- /bin/true 2>&1 >/dev/null)

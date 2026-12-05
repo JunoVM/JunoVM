@@ -6,6 +6,8 @@
  * usage: qinit [--check FILE]  check parses with the same parser and prints the plan only:
  * nothing is mounted, nothing chroots, nothing reboots. */
 #include <dirent.h>
+#include <grp.h>
+#include <sched.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -17,6 +19,7 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mount.h>
+#include <sys/prctl.h>
 #include <sys/reboot.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -44,7 +47,7 @@ struct mnt { char tag[64]; char dst[256]; int ro; };
 struct cfg {
 	int root_blk, root_ro, root_layers, layer_blk, pids_set, nmnt, ntmp, nenv, nargs;	/* root defaults to ro */
 	unsigned long pids;
-	char root_dev[128], share[16], hostname[256], cwd[256], net[8], tty[8];
+	char root_dev[128], share[16], hostname[256], cwd[256], net[8], tty[8], inner[8];
 	struct mnt mnts[MAX_MNT];
 	char tmps[MAX_TMP][256], envs[MAX_ENV][VALLEN], args[MAX_ARG][VALLEN];
 	char *argv[MAX_ARG + 1];
@@ -157,6 +160,7 @@ static int parse_line(struct cfg *c, char *line, char *err, size_t n)
 	if (!strcmp(key, "share")) return want(val, "virtiofs", "9p", c->share, sizeof c->share, key, err, n);
 	if (!strcmp(key, "root")) return parse_root(c, val, err, n);
 	if (!strcmp(key, "net")) return want(val, "nat", "none", c->net, sizeof c->net, key, err, n);
+	if (!strcmp(key, "inner")) return want(val, "ns", "off", c->inner, sizeof c->inner, key, err, n);
 	if (!strcmp(key, "tty")) return want(val, "yes", "no", c->tty, sizeof c->tty, key, err, n);
 	if (!strcmp(key, "hostname") || !strcmp(key, "cwd")) {
 		int is_cwd = key[0] == 'c';
@@ -247,6 +251,7 @@ static void print_plan(const struct cfg *c)
 	if (c->cwd[0]) printf("cwd %s\n", c->cwd);
 	if (c->net[0]) printf("net %s\n", c->net);
 	for (int i = 0; i < c->nenv; i++) printf("env %s\n", c->envs[i]);
+	if (!strcmp(c->inner, "ns")) puts("inner ns user mount pid ipc uts");
 	fputs("exec", stdout);
 	for (int i = 0; i < c->nargs; i++) printf(" %s", c->argv[i]);
 	putchar('\n');
@@ -451,6 +456,62 @@ static int qx_send(int fd, int type, const void *p, uint32_t n)
 	return n ? put_all(fd, p, n) : 0;
 }
 
+/* inner=ns: the command runs in a cell of its own, root only inside a user namespace mapped
+ * onto the owner of the working directory (nobody when that is root), with fresh mount, pid,
+ * ipc and uts namespaces and no way back to privilege. Called in the forked child: it returns
+ * in the cell's first process, the child itself leaves with that process's status. */
+static int write_file(const char *path, const char *s)
+{
+	int fd = open(path, O_WRONLY | O_CLOEXEC);
+	ssize_t n;
+
+	if (fd < 0) return -1;
+	n = write(fd, s, strlen(s));
+	close(fd);
+	return n == (ssize_t)strlen(s) ? 0 : -1;
+}
+
+static void __attribute__((noreturn)) cell_fail(const char *what)
+{
+	fprintf(stderr, "juno: inner cell: %s: %s\n", what, strerror(errno));
+	_exit(126);
+}
+
+static void enter_cell(const char *cwd)
+{
+	struct stat st;
+	uid_t uid = 65534;
+	gid_t gid = 65534;
+	char map[64];
+	pid_t pid;
+	int status;
+
+	if (strcmp(C.inner, "ns")) return;
+	if (!stat(cwd[0] ? cwd : "/", &st) && st.st_uid) { uid = st.st_uid; gid = st.st_gid; }
+	if (setgroups(0, NULL) < 0 || setresgid(gid, gid, gid) < 0 || setresuid(uid, uid, uid) < 0)
+		cell_fail("drop to the cell user");
+	prctl(PR_SET_DUMPABLE, 1, 0, 0, 0);	/* the id change cleared it: the id maps want it */
+	if (unshare(CLONE_NEWUSER | CLONE_NEWNS | CLONE_NEWPID | CLONE_NEWIPC | CLONE_NEWUTS) < 0)
+		cell_fail("unshare");
+	snprintf(map, sizeof map, "0 %u 1\n", (unsigned)uid);
+	if (write_file("/proc/self/setgroups", "deny") < 0 || write_file("/proc/self/uid_map", map) < 0)
+		cell_fail("uid_map");
+	snprintf(map, sizeof map, "0 %u 1\n", (unsigned)gid);
+	if (write_file("/proc/self/gid_map", map) < 0) cell_fail("gid_map");
+	prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
+	if ((pid = fork()) < 0) cell_fail("fork");
+	if (pid) {
+		while (waitpid(pid, &status, 0) < 0)
+			if (errno != EINTR) _exit(126);
+		if (WIFSIGNALED(status)) _exit(128 + WTERMSIG(status));
+		_exit(WEXITSTATUS(status));
+	}
+	/* the pid namespace's first process: mounts private to the cell, its own /proc */
+	prctl(PR_SET_PDEATHSIG, SIGKILL, 0, 0, 0);
+	if (mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL) < 0) cell_fail("make / private");
+	if (mount("proc", "/proc", "proc", MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL) < 0) cell_fail("mount /proc");
+}
+
 struct job { pid_t pid; int in, out, err; };
 
 static void job_close(struct job *j)
@@ -501,6 +562,7 @@ static void job_start(struct job *j, unsigned char *p, uint32_t n, int port)
 			setenv(kv, eq + 1, 1);
 		}
 		if (!getenv("PATH")) setenv("PATH", PATH_DEF, 1);
+		enter_cell(C.cwd);
 		if (chdir(C.cwd[0] ? C.cwd : "/") < 0 && chdir("/") < 0) _exit(126);
 		execvp(argv[0], argv);
 		fprintf(stderr, "juno: exec %s: %s\n", argv[0], strerror(errno));
@@ -630,7 +692,11 @@ static void run(void)
 	move_into("/proc");
 	move_into("/sys");
 	/* become the guest */
-	if (chroot("/newroot") < 0) fail_errno("chroot /newroot");
+	/* switch_root, not a bare chroot: a chrooted process may not create a user namespace,
+	 * and the inner cell needs one */
+	if (chdir("/newroot") < 0) fail_errno("chdir /newroot");
+	if (mount(".", "/", NULL, MS_MOVE, NULL) < 0) fail_errno("move /newroot to /");
+	if (chroot(".") < 0) fail_errno("chroot /newroot");
 	if (chdir(c->cwd[0] ? c->cwd : "/") < 0 && chdir("/") < 0) fail_errno("chdir");
 	if (c->hostname[0] && sethostname(c->hostname, strlen(c->hostname)) < 0) fail_errno("sethostname");
 	loopback_up();
@@ -648,6 +714,8 @@ static void run(void)
 			setenv(c->envs[i], eq + 1, 1);
 		}
 		if (!getenv("PATH")) setenv("PATH", PATH_DEF, 1);
+		enter_cell(c->cwd);
+		if (chdir(c->cwd[0] ? c->cwd : "/") < 0 && chdir("/") < 0) _exit(126);
 		execvp(c->argv[0], c->argv);
 		_exit(127);
 	}

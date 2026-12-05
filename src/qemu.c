@@ -33,7 +33,7 @@
 
 const char *const juno_qemu_keys[QO_MAX] = {
 	"qemu.arch", "qemu.machine", "qemu.kernel", "qemu.initrd", "qemu.image", "qemu.share", "qemu.cpus",
-	"qemu.image-cache", "qemu.host-cell", "docker.image",
+	"qemu.image-cache", "qemu.host-cell", "qemu.inner", "docker.image",
 };
 
 #define DEFAULT_MEM_MIB 512
@@ -65,6 +65,9 @@ int juno_qemu_set_opt(juno_spec *spec, int which, const char *value)
 	case QO_IMAGE_CACHE:
 	case QO_HOST_CELL:
 		ok = !strcmp(value, "on") || !strcmp(value, "off");
+		break;
+	case QO_INNER:
+		ok = !strcmp(value, "ns") || !strcmp(value, "off");
 		break;
 	case QO_DOCKER_IMAGE:	/* a reference in the local daemon: name[:tag][@digest] */
 		ok = *value && *value != '-' && strlen(value) < 256;
@@ -538,6 +541,8 @@ static int qemu_gen(const juno_spec *s, FILE *out, const char *const *accels, bo
 	if (s->limit_set[JUNO_LIMIT_PIDS])
 		out_arg(out, "pids=%llu", (unsigned long long)s->limit[JUNO_LIMIT_PIDS]);
 	out_arg(out, "share=%s", opt(s, QO_SHARE, "virtiofs"));
+	if (!strcmp(opt(s, QO_INNER, "off"), "ns"))
+		out_arg(out, "inner=ns");
 	if (image)
 		out_arg(out, "root=blk:/dev/vda:rw");
 	else if (img.nlayers)
@@ -660,6 +665,7 @@ static int qemu_probe(char *report, size_t len)
 		"caveat: that nat network is not configured inside the guest yet\n"
 		"caveat: egress policy, proxy routes and secrets are ns-only: a guest is not a namespace\n"
 		"caveat: pids and the working environment are enforced by the guest init, timeout and restart by the host\n"
+		"caveat: the payload is guest root unless qemu.inner = ns (an ns cell in the guest, root only in its own user namespace)\n"
 		"caveat: memory is -m (minimum 64M, default 512M); cpu-weight and nofile are rejected, use qemu.cpus\n"
 		"caveat: disk-max, init-dumpable and parent are rejected (ns-only)\n"
 		"caveat: qemu, virtiofsd and qemu-img run in an ns cell (qemu.host-cell = off runs them on the host): host root read-only, the run directory and the shares' paths bound, /dev/kvm, Landlock, seccomp, qemu -sandbox; a host-ro root shares the host / read-only from /.juno-host, $HOME included\n"

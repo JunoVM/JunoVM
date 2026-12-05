@@ -17,7 +17,7 @@ struct juno_policy;
 struct juno_ll { char *path; unsigned access; };
 struct juno_fdmap { int src, dst; };
 
-enum { QO_ARCH, QO_MACHINE, QO_KERNEL, QO_INITRD, QO_IMAGE, QO_SHARE, QO_CPUS, QO_IMAGE_CACHE, QO_HOST_CELL, QO_DOCKER_IMAGE, QO_MAX };
+enum { QO_ARCH, QO_MACHINE, QO_KERNEL, QO_INITRD, QO_IMAGE, QO_SHARE, QO_CPUS, QO_IMAGE_CACHE, QO_HOST_CELL, QO_INNER, QO_DOCKER_IMAGE, QO_MAX };
 #define QO_QEMU_MAX QO_DOCKER_IMAGE	/* qemu.* keys come first, then docker.* */
 extern const char *const juno_qemu_keys[QO_MAX];
 

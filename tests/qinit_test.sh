@@ -71,6 +71,22 @@ else
 	bad check-overlay-blk "rc=$r out='$out'"
 fi
 
+# inner=ns: the payload's own cell is a plan line; inner=off prints nothing
+printf 'inner=ns\nargv=/bin/true\n' > "$T/inner"
+out=$("$QINIT" --check "$T/inner" 2>/dev/null); r=$?
+if [ $r -eq 0 ] && [ "$out" = "root root ro
+inner ns user mount pid ipc uts
+exec /bin/true" ]; then
+	ok check-inner-ns "plan: inner ns user mount pid ipc uts"
+else
+	bad check-inner-ns "rc=$r out='$out'"
+fi
+printf 'inner=off\nargv=/bin/true\n' > "$T/inner-off"
+out=$("$QINIT" --check "$T/inner-off" 2>/dev/null); r=$?
+[ $r -eq 0 ] && [ "$out" = "root root ro
+exec /bin/true" ]; r=$?
+chk check-inner-off "plan: inner=off adds no line"
+
 # --- 2. every error: exit 2 and "qinit: line N: MESSAGE" on stderr ---------------------------
 errcheck() {
 	local name=$1 msg=$2 body=$3 err out
@@ -91,6 +107,7 @@ errcheck overlay-zero "qinit: line 1: overlay layer count must be 1..64, got '0'
 errcheck overlay-word "qinit: line 1: overlay layer count must be 1..64, got 'x'" 'root=overlay:x\nargv=/bin/true\n'
 errcheck overlay-kind "qinit: line 1: overlay layers must be shares or blk, got 'nbd'" 'root=overlay:1:nbd\nargv=/bin/true\n'
 errcheck overlay-blk-many "qinit: line 1: overlay layer count must be 1..26, got '27'" 'root=overlay:27:blk\nargv=/bin/true\n'
+errcheck bad-inner "qinit: line 1: inner must be ns or off, got 'yes'" 'inner=yes\nargv=/bin/true\n'
 errcheck bad-mode "qinit: line 1: mode must be ro or rw, got 'bad'" 'root=root:bad\nargv=/bin/true\n'
 
 # --- 3. make initrd: the image holds the init and the skeleton -------------------------------

@@ -345,7 +345,7 @@ static int opt_backend(juno_spec *spec, const char *value) { return juno_spec_se
 #define QOPT(n, which) static int n(juno_spec *spec, const char *value) { return juno_qemu_set_opt(spec, which, value); }
 QOPT(opt_q_arch, QO_ARCH) QOPT(opt_q_machine, QO_MACHINE) QOPT(opt_q_kernel, QO_KERNEL)
 QOPT(opt_q_initrd, QO_INITRD) QOPT(opt_q_image, QO_IMAGE) QOPT(opt_q_share, QO_SHARE) QOPT(opt_q_cpus, QO_CPUS)
-QOPT(opt_q_image_cache, QO_IMAGE_CACHE) QOPT(opt_q_host_cell, QO_HOST_CELL) QOPT(opt_docker_image, QO_DOCKER_IMAGE)
+QOPT(opt_q_image_cache, QO_IMAGE_CACHE) QOPT(opt_q_host_cell, QO_HOST_CELL) QOPT(opt_q_inner, QO_INNER) QOPT(opt_docker_image, QO_DOCKER_IMAGE)
 
 static int opt_hostname(juno_spec *spec, const char *value) { return juno_spec_set_hostname(spec, value); }
 
@@ -676,7 +676,7 @@ static const struct spec_option {
 	{ "backend", opt_backend }, { "qemu.arch", opt_q_arch }, { "qemu.machine", opt_q_machine },
 	{ "qemu.kernel", opt_q_kernel }, { "qemu.initrd", opt_q_initrd }, { "qemu.image", opt_q_image },
 	{ "qemu.share", opt_q_share }, { "qemu.cpus", opt_q_cpus },
-	{ "qemu.image-cache", opt_q_image_cache }, { "qemu.host-cell", opt_q_host_cell }, { "docker.image", opt_docker_image },
+	{ "qemu.image-cache", opt_q_image_cache }, { "qemu.host-cell", opt_q_host_cell }, { "qemu.inner", opt_q_inner }, { "docker.image", opt_docker_image },
 	{ "root", opt_root }, { "layer", opt_layer }, { "bind", opt_bind }, { "bind-ro", opt_bind_ro },
 	{ "bind-cow", opt_bind_cow },
 	{ "tmpfs", opt_tmpfs }, { "net", opt_net }, { "hostname", opt_hostname }, { "env", opt_env },

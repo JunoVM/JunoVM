@@ -99,6 +99,15 @@ image_checks() {
 	chk "layers-untouched-$v" "no write reached a layer"
 }
 
+# qemu.inner = ns: the payload is root only in its own user namespace, mapped onto the owner of
+# its cwd (never guest root), and pid 1 of its own pid namespace
+boot 'cat /proc/self/uid_map; echo "pid=$$"' \
+	"$T/out-inner" --qemu.image-cache off --qemu.inner ns
+out=$(tr -d '\r' < "$T/out-inner" | sed 's/^ *//; s/  */ /g')
+rr=$r
+[ $r -eq 0 ] && printf '%s\n' "$out" | grep -qxE '0 [1-9][0-9]* 1' && has 'pid=1'; r=$?
+chk inner-ns-boot "the payload runs in an in-guest ns cell (rc=$rr: $(printf "%s\n" "$out" | grep -v virtiofsd | tail -c 300 | tr "\n" " "))"
+
 Q=$JUNO_DATA_DIR/.images/sqfs
 image_checks shares --qemu.image-cache off
 [ -z "$(ls -A "$Q" 2>/dev/null)" ]; r=$?
