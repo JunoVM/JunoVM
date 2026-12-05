@@ -158,6 +158,123 @@ static int write_limits(const char *leaf, const juno_spec *spec)
 	return rc;
 }
 
+/* The delegating parent's own cgroup: its leaf, always named juno-PID, found by truncating the
+ * parent's /proc/PID/cgroup path at that component. -ENOENT when the parent is not running or
+ * has no cgroup of its own (a cell without limits shares its supervisor's). */
+static int parent_cgroup(const juno_spec *spec, char *out, size_t len)
+{
+	char rdir[512], ddir[512], path[600], val[32], line[512], mark[32], *leaf;
+	FILE *fp;
+	int pid;
+
+	if (!spec->parent || juno_dirs(spec->parent, rdir, ddir, sizeof rdir) < 0)
+		return -ENOENT;
+	snprintf(path, sizeof path, "%s/status", rdir);
+	if (ctl_state_value(path, "pid", val, sizeof val) < 0)
+		return -ENOENT;
+	pid = atoi(val);
+	snprintf(path, sizeof path, "/proc/%d/cgroup", pid);
+	if (pid <= 0 || !(fp = fopen(path, "re")))
+		return -ENOENT;
+	snprintf(mark, sizeof mark, "/juno-%d", pid);
+	while (fgets(line, sizeof line, fp)) {
+		if (strncmp(line, "0::", 3))
+			continue;
+		line[strcspn(line, "\n")] = 0;
+		leaf = strstr(line, mark);
+		if (leaf && (!leaf[strlen(mark)] || leaf[strlen(mark)] == '/')) {
+			leaf[strlen(mark)] = 0;
+			snprintf(out, len, CG "%.380s", line + 3);
+			fclose(fp);
+			return 0;
+		}
+		break;
+	}
+	fclose(fp);
+	return -ENOENT;
+}
+
+/* Move whatever sits in parent into parent/self, a leaf of its own for the parent's processes. */
+static int to_self(const char *parent, const char *self)
+{
+	char path[CG_PATH_MAX + 24], line[64];
+	FILE *fp;
+	int rc = 0;
+
+	snprintf(path, sizeof path, "%s/cgroup.procs", parent);
+	fp = fopen(path, "re");
+	if (!fp)
+		return -errno;
+	if (fgets(line, sizeof line, fp)) {
+		if (mkdir(self, 0755) < 0 && errno != EEXIST) {
+			fclose(fp);
+			return -errno;
+		}
+		rewind(fp);
+		while (fgets(line, sizeof line, fp)) {
+			line[strcspn(line, "\n")] = 0;
+			if (!line[0])
+				continue;
+			rc = write_file(self, "cgroup.procs", line);
+			if (rc && rc != -ESRCH)	/* a process that just exited is gone anyway */
+				break;
+			rc = 0;
+		}
+	}
+	fclose(fp);
+	return rc;
+}
+
+/* The controllers the parent was given, turned on for its children. */
+static int enable_children(const char *parent)
+{
+	static const char *const want[] = { "memory", "pids", "cpu" };
+	char path[CG_PATH_MAX + 24], line[256], ctl[64] = "", *tok, *sp = NULL;
+	FILE *fp;
+	int rc = 0;
+
+	snprintf(path, sizeof path, "%s/cgroup.controllers", parent);
+	fp = fopen(path, "re");
+	if (!fp)
+		return -errno;
+	if (fgets(line, sizeof line, fp)) {
+		for (tok = strtok_r(line, " \t\n", &sp); tok; tok = strtok_r(NULL, " \t\n", &sp))
+			for (size_t i = 0; i < sizeof want / sizeof *want; i++)
+				if (!strcmp(tok, want[i])) {
+					strcat(ctl, ctl[0] ? " +" : "+");
+					strcat(ctl, tok);
+					break;
+				}
+	}
+	fclose(fp);
+	if (ctl[0])
+		rc = write_file(parent, "cgroup.subtree_control", ctl);
+	return rc;
+}
+
+/* cgroup v2 keeps a cgroup's own processes or its controllers for children, never both: on the
+ * first delegated child the parent's processes move to parent/self and its controllers go on,
+ * so the child can live inside the parent's cgroup and be charged to its limits. */
+#define ROOM_TRIES 50
+#define ROOM_RETRY_USEC 10000
+
+static int make_room(const char *parent)
+{
+	char self[CG_PATH_MAX];
+	int rc;
+
+	snprintf(self, sizeof self, "%s/self", parent);
+	for (int tries = 0; ; tries++) {
+		rc = to_self(parent, self);
+		if (!rc)
+			rc = enable_children(parent);
+		if (rc != -EBUSY || tries >= ROOM_TRIES)	/* an exec landed in the parent meanwhile */
+			break;
+		usleep(ROOM_RETRY_USEC);
+	}
+	return rc;
+}
+
 /* The limits stay on leaf, out of the cell's sight; the cell owns leaf/cell. Its processes
  * start in leaf/cell/init, which cell->cgprocs points at. */
 static int setup_nested_leaf(const char *leaf, pid_t pid, juno_cell *cell)
@@ -187,13 +304,22 @@ static int setup_nested_leaf(const char *leaf, pid_t pid, juno_cell *cell)
 int ns_cgroup_attach(const juno_spec *spec, pid_t pid, juno_cell *cell)
 {
 	char base[400], why[256], leaf[480], procs[560];
-	int rc;
+	int rc, nested;
 
-	if (!spec->limit_set[JUNO_LIMIT_MEMORY] && !spec->limit_set[JUNO_LIMIT_PIDS] &&
+	/* a broker-started child lives inside the delegating parent's own cgroup, so the parent's
+	 * mem and pids cover it; a parent with no cgroup of its own falls back below */
+	nested = spec->parent && parent_cgroup(spec, base, sizeof base) == 0;
+	if (!nested && !spec->limit_set[JUNO_LIMIT_MEMORY] && !spec->limit_set[JUNO_LIMIT_PIDS] &&
 	    !spec->limit_set[JUNO_LIMIT_CPU_WEIGHT] && !spec->nesting)
 		return 0;
 
-	if (!ns_cgroup_probe(base, sizeof base, why, sizeof why)) {
+	if (nested) {
+		rc = make_room(base);
+		if (rc) {
+			juno_seterr("cgroup: nest under %s: %s", base, strerror(-rc));
+			return rc;
+		}
+	} else if (!ns_cgroup_probe(base, sizeof base, why, sizeof why)) {
 		if (spec->limit_set[JUNO_LIMIT_CPU_WEIGHT]) {
 			juno_seterr("cgroup: cpu weight needs cgroups: %s", why);
 			return -ENOTSUP;

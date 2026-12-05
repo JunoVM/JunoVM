@@ -17,7 +17,8 @@ each check that cannot run prints `SKIP` with the reason.
 | CPU bandwidth (`cpu.max`) | not offered | - | not enforced |
 | I/O (`io.*`) | not offered (the user manager does not delegate `io` here) | - | not enforced |
 | nested cells (`nesting`) | inner cell gets a leaf below the outer one; outer limits bound it | rlimits | inner 16MB cap kills by cgroup; inner 1GB cap still bound by outer 256MB |
-| delegated children (`delegate-max-mem/-pids/-disk`) | spec-level sum checked at start by the broker; each child gets its own leaf **beside** the parent's, so the kernel charges a child to its own limits only, never to the parent's `mem`/`pids` | same | over-quota child refused; child bound by its own `memory.max` |
+| delegated children (`delegate-max-mem/-pids/-disk`) | spec-level sum checked at start by the broker; each child gets its own leaf **inside** the parent's cgroup, so the kernel charges it to the parent's `mem`/`pids` as well as to its own; on the first child the parent's own processes move to a `self` leaf (cgroup v2 keeps a cgroup's processes or its controllers for children, never both) | same | over-quota child refused; 40MB + 40MB under a 64MB parent OOM-kills one of them; the child's forks fall from ~29 to ~6 against the parent's `pids.max` while the parent holds 20 processes; child bound by its own `memory.max`; removing the parent takes the child with it |
 
-A delegated parent with `mem = M` and `delegate-max-mem = Q` can therefore hold up to `M + Q`
-in total; set both with that in mind.
+A delegated parent with `mem = M` caps the whole tree, children included: `M` is the ceiling,
+not `M + Q`. `delegate-max-mem = Q` only bounds what a child may declare (and that every child
+declares one); a child's own `mem` still applies inside the tree.

@@ -493,6 +493,8 @@ int main(int argc, char **argv)
 	if (!strcmp(argv[1], "mountany")) return report_bool("mount", mount("tmpfs", argc > 2 ? argv[2] : "/work", "tmpfs", 0, NULL) == 0);
 	if (!strcmp(argv[1], "alloc")) {
 		size_t mb = argc > 2 ? strtoul(argv[2], NULL, 0) : 64;
+		int hold = argc > 3 ? atoi(argv[3]) : 0;
+
 		for (size_t i = 0; i < mb; i++) {
 			char *p = malloc(1 << 20);
 			if (!p) {
@@ -502,6 +504,8 @@ int main(int argc, char **argv)
 			memset(p, 1, 1 << 20);
 		}
 		puts("alloc ok");
+		if (hold > 0)
+			sleep(hold);	/* keep the allocation alive for a concurrent check */
 		return 0;
 	}
 	return 2;

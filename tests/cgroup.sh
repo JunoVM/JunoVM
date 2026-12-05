@@ -206,25 +206,50 @@ fi
 skp cgroup-cpu-max "juno has no cpu.max limit (only cpu.weight); nothing to throttle"
 skp cgroup-io "juno sets no io.* limit; controllers delegated here: $(cat "$cg/cgroup.controllers")"
 
-# delegated children: the broker starts them in their own leaf beside the parent's
+# delegated children: the broker nests them in the parent's own cgroup, so the parent's
+# mem and pids cover them; delegate-max-* only caps what a child may declare
 mkdir -p "$T/dw"; cp "$HELPER" "$T/dw/helper"
-"$JUNO" run --name dp -d --preset agent --workspace "$T/dw" --mem 67108864 --delegate --delegate-max-mem 67108864 -- sleep 60 >/dev/null 2>&1
+"$JUNO" run --name dp -d --preset agent --workspace "$T/dw" --mem 67108864 --pids 32 --delegate --delegate-max-mem 67108864 -- sleep 120 >/dev/null 2>&1
 out=$("$JUNO" exec dp -- /run/juno/bin/juno run -d --name big --mem 100663296 --preset agent --workspace /work -- sleep 30 2>&1); rc=$?
 [ $rc -ne 0 ] && echo "$out" | grep -qi quota
 r=$?; chk deleg-child-over-quota "a 96MB child of a 64MB delegate-max-mem parent is refused (rc=$rc: $(echo "$out" | head -1))"
-"$JUNO" exec dp -- /run/juno/bin/juno run -d --name c --mem 33554432 --preset agent --workspace /work -- sleep 30 >/dev/null 2>&1
+# the parent on its own before any child: a 32 pids leaf with 3 processes forks freely
+ctl=$("$JUNO" exec dp -- /work/helper forkcount 30 2>/dev/null | tail -n 1)
+# hold 20 processes and 40MB in the parent, both started before the child exists: cgroup v2
+# keeps a cgroup's processes or its controllers for children, never both
+"$JUNO" exec dp -- sh -c 'i=0; while [ $i -lt 20 ]; do sleep 60 & i=$((i+1)); done; wait' >/dev/null 2>&1 &
+hold=$!
+"$JUNO" exec dp -- /work/helper alloc 40 30 >/dev/null 2>&1 &
+dalloc=$!
+"$JUNO" exec dp -- /run/juno/bin/juno run -d --name c --mem 50331648 --pids 24 --preset agent --workspace /work -- sleep 60 >/dev/null 2>&1
 waitfor '"$JUNO" status dp.c 2>/dev/null | grep -q "^pid="' 5
 pp=$("$JUNO" status dp | sed -n 's/^pid=//p'); cp_=$("$JUNO" status dp.c | sed -n 's/^pid=//p')
 pcg=$(cut -d: -f3 /proc/$pp/cgroup 2>/dev/null); ccg=$(cut -d: -f3 /proc/$cp_/cgroup 2>/dev/null)
-"$JUNO" exec dp.c -- /work/helper alloc 64 >/dev/null 2>&1; rc=$?
-[ -n "$ccg" ] && [ "$(cat /sys/fs/cgroup$ccg/memory.max 2>/dev/null)" = 33554432 ] && [ $rc -eq 137 ]
-r=$?; chk deleg-child-own-limit "the child runs in a leaf with its own memory.max 32MB and a 64MB alloc there is OOM-killed (rc=$rc)"
 case "$ccg" in
-"${pcg%/*}"/*) skp deleg-child-charged-to-parent "child cgroup $ccg is not below the parent's $pcg: the kernel charges it to neither the parent's memory.max nor pids.max; delegate-max-* is spec-level accounting only" ;;
-"$pcg"/*) ok deleg-child-charged-to-parent "child cgroup $ccg is below the parent's" ;;
-*) bad deleg-child-charged-to-parent "child cgroup '$ccg', parent '$pcg'" ;;
+"${cg#/sys/fs/cgroup}/juno-$pp"/*) nest=0 ;;
+*) nest=1 ;;
 esac
+# 40MB in the parent plus 40MB in the child against the 64MB the whole tree is capped at:
+# the tree is exceeded at 24MB into the child's 40, so one of the two allocs is OOM-killed
+"$JUNO" exec dp.c -- /work/helper alloc 40 10 >/dev/null 2>&1 &
+calloc=$!
+wait $dalloc; dr=$?
+wait $calloc; cr=$?
+[ $nest -eq 0 ] && { { [ "$dr" = 137 ] && [ "$cr" = 0 ]; } || { [ "$cr" = 137 ] && [ "$dr" = 0 ]; }; }
+r=$?; chk deleg-child-charged-to-parent "child cgroup '$ccg' in the parent's leaf '$cg/juno-$pp' (parent at '$pcg'); 40+40MB vs the 64MB tree: parent rc=$dr, child rc=$cr"
+# the child's own 24 pids allow ~21 forks, the tree's 32 minus the 20 held in the parent only ~6
+c2=$("$JUNO" exec dp.c -- /work/helper forkcount 30 2>/dev/null | tail -n 1)
+[ "${ctl:-0}" -ge 15 ] && [ "${c2:-99}" -le 14 ] && [ "${c2:-99}" -lt "${ctl:-0}" ]
+r=$?; chk deleg-child-counted-against-pids-max "the parent alone forks ${ctl:-?}/30; with 20 processes held in the parent the child forks ${c2:-?}/30 (own cap 24 allows ~21, the tree 32 only ~6)"
+# the child's own leaf still caps it: a 64MB alloc under its 48MB is killed by the kernel
+"$JUNO" exec dp.c -- /work/helper alloc 64 >/dev/null 2>&1; rc=$?
+[ -n "$ccg" ] && [ "$(cat /sys/fs/cgroup$ccg/memory.max 2>/dev/null)" = 50331648 ] && [ $rc -eq 137 ]
+r=$?; chk deleg-child-own-limit "the child runs in a leaf with its own memory.max 48MB and a 64MB alloc there is OOM-killed (rc=$rc)"
 "$JUNO" rm -f dp >/dev/null 2>&1
+# the child's leaf lives inside the parent's, so removing the parent takes the whole subtree
+waitfor '! "$JUNO" ps | grep -q "^dp\.c[[:space:]]"' 8
+r=$?; chk deleg-parent-rm-takes-child "removing the parent removes its child (gone from ps within 8s)"
+wait $hold 2>/dev/null
 
 "$JUNO" ps | tail -n +2 | while read -r n _; do "$JUNO" stop "$n" --time 1 >/dev/null 2>&1; done
 rm -rf "$JUNO_RUNTIME_DIR" "$JUNO_DATA_DIR" "$T"
