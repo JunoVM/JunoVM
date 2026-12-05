@@ -10,7 +10,7 @@ A named cell with an overlay root keeps everything it changed in its upper direc
 
 All of them take `--json` (cli.md). The C API is `juno_snapshot`, `juno_snapshot_list`, `juno_snapshot_remove`, `juno_fork`, `juno_restore` (api.md); the Go client has `Snapshot`, `Snapshots`, `SnapshotRemove`, `Fork`, `Restore`.
 
-Only cells whose root is an overlay have something to snapshot; any other root is `EINVAL`.
+Only cells whose root is an overlay have something to snapshot; any other root is `EINVAL`. A cell that has never started (no successful start recorded in its data dir as `started`, and an empty upper) is `ENOENT`; one that ran and wrote nothing gives an empty snapshot.
 
 ## What a snapshot captures
 

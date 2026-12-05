@@ -1069,6 +1069,8 @@ int juno_cell_logs(const char *name, int follow, int fd)
 	snprintf(path, sizeof path, "%s/log", data_dir);
 	log_fd = open(path, O_RDONLY | O_CLOEXEC);
 	if (log_fd < 0) {
+		if (errno == ENOENT && cell_known(name))
+			return 0;	/* a known cell that has written nothing: an empty log */
 		juno_seterr("no log for '%s'", name);
 		return -ENOENT;
 	}

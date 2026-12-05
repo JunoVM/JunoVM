@@ -35,6 +35,21 @@ code() { echo "$1" | sed -n 's/.*"code":"\([A-Z_]*\)".*/\1/p'; }
 xdump() { python3 -c 'import os,sys
 for n in sorted(os.listxattr(sys.argv[1], follow_symlinks=False)): print(n, os.getxattr(sys.argv[1], n, follow_symlinks=False))' "$1" 2>&1; }
 
+# --- a cell that never started has nothing to snapshot; logs of a silent cell are empty --------------
+"$JUNO" run --name nvr -d $OV --bind /nonexistent/zz:/x -- true >/dev/null 2>&1
+out=$("$JUNO" snapshot nvr s1 2>&1); rc=$?
+[ $rc -ne 0 ] && echo "$out" | grep -q 'never started' && [ ! -e "$D/nvr/snapshots/s1" ]
+r=$?; chk snapshot-never-started "snapshot of a cell that never started fails (rc=$rc: $out)"
+rm -f "$D/nvr/log"
+out=$("$JUNO" logs nvr 2>&1); rc=$?
+[ $rc -eq 0 ] && [ -z "$out" ]; r=$?; chk logs-empty "logs of a known cell without output: empty, exit 0 (rc=$rc $out)"
+"$JUNO" run --name quiet -d $OV -- true >/dev/null 2>&1; waitfor '! "$JUNO" ps | grep -q "^quiet "' 5
+out=$("$JUNO" logs quiet 2>&1); rc=$?
+[ $rc -eq 0 ] && [ -z "$out" ]; r=$?; chk logs-empty-ran "logs of a cell that printed nothing: empty, exit 0 (rc=$rc $out)"
+out=$("$JUNO" snapshot quiet s1 2>&1); rc=$?
+[ $rc -eq 0 ]; r=$?; chk snapshot-started-empty "a cell that ran and wrote nothing still snapshots (rc=$rc $out)"
+"$JUNO" rm -f nvr >/dev/null 2>&1; "$JUNO" rm -f quiet >/dev/null 2>&1
+
 # --- cgroup part: frozen while copied --------------------------------------------------------------
 if [ -n "$CGPART" ]; then
 	cg=/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)

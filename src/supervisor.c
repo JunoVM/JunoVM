@@ -1985,6 +1985,8 @@ static int serve(const juno_spec *spec, const char *name, int detach, int report
 		goto done;
 	}
 	write_status(&sup);
+	if (sup.data_fd >= 0)	/* snapshot tells a cell that never ran from one that wrote nothing */
+		juno_put_file_at(sup.data_fd, "started", "", 0);
 	report_start(report_fd, 0, NULL);
 	report_fd = -1;
 

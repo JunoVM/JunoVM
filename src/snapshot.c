@@ -619,6 +619,25 @@ static int upper_of(const juno_spec *spec, const char *data, const char *name, c
 	return 0;
 }
 
+/* no start recorded and nothing in the upper (cells from before the marker count by their upper) */
+static bool never_started(const char *data, const char *upper)
+{
+	char path[PATHB + 16];
+	DIR *d;
+	struct dirent *e;
+	bool empty = true;
+
+	snprintf(path, sizeof path, "%s/started", data);
+	if (access(path, F_OK) == 0)
+		return false;
+	if (!(d = opendir(upper)))
+		return errno == ENOENT;
+	while (empty && (e = readdir(d)))
+		empty = !strcmp(e->d_name, ".") || !strcmp(e->d_name, "..");
+	closedir(d);
+	return empty;
+}
+
 /* the host source of the rw bind (a cow bind: its upper) at cell path dst */
 static struct juno_mount *rw_bind(const juno_spec *spec, const char *dst)
 {
@@ -750,7 +769,10 @@ int juno_snapshot(const char *name, const char *tag, uint64_t *size_out)
 	}
 
 	snprintf(dst, sizeof dst, "%s/upper", stage);
-	if (lstat(upper, &st) < 0 && errno == ENOENT) {	/* never started: an empty upper */
+	if (never_started(data, upper)) {
+		juno_seterr("cell '%s' has never started, so there is nothing to snapshot", name);
+		rc = -ENOENT;
+	} else if (lstat(upper, &st) < 0 && errno == ENOENT) {
 		if (mkdir(dst, 0755) < 0)
 			rc = -errno;
 	} else {
