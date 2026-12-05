@@ -1116,7 +1116,7 @@ static int ns_validate(const juno_spec *spec)
 {
 	for (int i = 0; i < QO_MAX; i++) {
 		if (spec->qemu_opt[i]) {
-			juno_seterr("ns backend: '%s' belongs to the qemu backend", juno_qemu_keys[i]);
+			juno_seterr("ns backend: '%s' belongs to the %s backend", juno_qemu_keys[i], i < QO_QEMU_MAX ? "qemu" : "docker");
 			return -ENOTSUP;
 		}
 	}

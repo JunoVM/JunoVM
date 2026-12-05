@@ -1,6 +1,6 @@
 # Backends
 
-A spec is backend neutral where it can be. `--backend ns|qemu` (spec key `backend`, default `ns`) picks the engine. `ns` runs the payload in namespaces. `qemu` boots: `juno run --backend qemu` starts a supervisor that launches `virtiofsd` for every share and then qemu, and carries the guest's serial console out on stdout. The start is experimental and needs `JUNO_QEMU_BOOT=1` in the environment; without it a start is refused with `qemu backend: booting is experimental; set JUNO_QEMU_BOOT=1`. `--dry-run` validates the spec and prints the command lines a boot would run.
+A spec is backend neutral where it can be. `--backend ns|qemu|docker` (spec key `backend`, default `ns`) picks the engine. `ns` runs the payload in namespaces. `qemu` boots: `juno run --backend qemu` starts a supervisor that launches `virtiofsd` for every share and then qemu, and carries the guest's serial console out on stdout. The start is experimental and needs `JUNO_QEMU_BOOT=1` in the environment; without it a start is refused with `qemu backend: booting is experimental; set JUNO_QEMU_BOOT=1`. `--dry-run` validates the spec and prints the command lines a boot would run. `docker` runs the cell as a container of the local docker daemon (see The docker backend below).
 
 `juno_start` and `--dry-run` validate the spec against the backend first, before any work. A key the backend cannot honour fails with `qemu backend: 'KEY' is ns-only ...` (code UNSUPPORTED); nothing is silently dropped, except the keys marked "ignored" below, which are listed as caveats (`juno probe --backend qemu`; `juno run` prints them on stderr unless `--quiet`).
 
@@ -8,7 +8,7 @@ A preset must not make the backend refuse: when the spec carries one (`preset-ap
 
 ## Backend options
 
-Namespaced keys, accepted as spec keys and `--key` options: `qemu.arch` (`x86_64`, `aarch64`; default the host), `qemu.machine` (default `q35`, `virt` on aarch64; `microvm` only with a kernel that has virtio-mmio built in), `qemu.kernel` and `qemu.initrd` (absolute paths, both required, no comma), `qemu.image` (a qcow2 root image, run through a throwaway overlay), `qemu.share` (`virtiofs` default, or `9p`), `qemu.cpus` (1-256, default 1), `qemu.image-cache` (`on` default, `off`; see Image roots below). The `ns` backend rejects every `qemu.*` key.
+Namespaced keys, accepted as spec keys and `--key` options: `qemu.arch` (`x86_64`, `aarch64`; default the host), `qemu.machine` (default `q35`, `virt` on aarch64; `microvm` only with a kernel that has virtio-mmio built in), `qemu.kernel` and `qemu.initrd` (absolute paths, both required, no comma), `qemu.image` (a qcow2 root image, run through a throwaway overlay), `qemu.share` (`virtiofs` default, or `9p`), `qemu.cpus` (1-256, default 1), `qemu.image-cache` (`on` default, `off`; see Image roots below). The `ns` backend rejects every `qemu.*` key. `docker.image` (an image REF in the local daemon) belongs to the docker backend alone.
 
 ## Image roots
 
@@ -22,6 +22,8 @@ Namespaced keys, accepted as spec keys and `--key` options: `qemu.arch` (`x86_64
 | `root = host-ro` | neutral | read-only host view | read-only share of `/` |
 | `root = dir:PATH` | neutral | yes | read-write share of PATH |
 | `qemu.image` | qemu option | rejected | root disk (qcow2 overlay) |
+| `qemu.image-cache` | qemu option | rejected | squashfs layer disks for image roots (`on`/`off`) |
+| `docker.image` | docker option | rejected | rejected (the docker backend's root image) |
 | `bind`, `bind-ro` | neutral | yes | one share each, read-only enforced by the host |
 | `tmpfs` | neutral | yes | tmpfs mounted by the guest init |
 | `mem`, `pids` | neutral | cgroup | `-m` (min 64M, default 512M); pids enforced by guest init |
@@ -56,6 +58,27 @@ Sections, each command one argument per line, `\n` escaped: `# prepare` (`qemu-i
 - qemu: the host `/` share for `host-ro` exposes the host's files read-only to the guest; prefer `qemu.image`.
 - qemu: virtiofs needs `virtiofsd` on the host; 9p does not, but is slower. The dry run does not check that any binary, kernel or path exists.
 - qemu: `juno_cell_pid` will be the supervisor process, which owns qemu and the virtiofsd children, not the payload.
+
+## The docker backend
+
+`--backend docker --docker.image REF` (spec key `docker.image`) runs the cell as `docker run -d` of an image that is already in the local daemon, through the docker CLI on PATH (argv, never a shell). Nothing is pulled (`--pull=never`); `docker load` or `docker build` the image first. `root = host-ro`, `dir:`, `overlay` and `image:` are refused: the root is always the image, read-only (`--read-only`), with a tmpfs on `/tmp`. The ns and qemu backends refuse `docker.image`, and docker refuses every `qemu.*` key.
+
+The container is `juno-NAME` (the cell name; `juno-anon-PID-RAND` from the library without a supervisor), labelled `juno.cell=NAME`. A leftover container of that name is removed before a start only when it carries the label. Each restart starts a fresh container under the same name; stop, rm and the end of the supervisor remove it.
+
+What the run line sets: `--cap-drop=ALL`, `no-new-privileges`, `--log-driver=local` (so the output can be followed back whatever the daemon's default driver is), `--init` unless `init = none`, `--user` (the spec's, else the caller's uid:gid), `--network=none` or `bridge` for `net = nat`, `--publish` on `127.0.0.1` unless an address is given, `mem` as `--memory` and `--memory-swap`, `pids`, `nofile`, `cpu-weight` (as `--cpu-shares`), `shm-size`, `tmp-size`, `tmpfs-size`, binds and tmpfs mounts, `hostname`, `cwd`, and `argv[0]` as `--entrypoint`. The env goes through `--env-file`: a 0600 file in `$XDG_RUNTIME_DIR` (else `/tmp`), read by the CLI and unlinked as soon as `docker run` returns, so no value is in any process's argv. An env entry must be `KEY=VALUE`.
+
+The cell's process is a follower that runs `docker logs --follow` into the cell's stdio and `docker wait`; it exits with the container's status. Docker reports a signal death as `128+N`; the follower dies by signal N for 129-159 (not the stop/continue/ignored signals), so the supervisor sees a signal as it does for the other backends. `kill` is `docker kill --signal`, `timeout` kills the container, `exec` is `docker exec -i` (with `--user` when given).
+
+The dry run prints `# run` and the `docker run` argv one argument per line, with `@CELL@` for the cell name and `@ENVFILE@` for the env file, then `# env-file (names only)` listing the env names; values are never printed. Goldens: `tests/golden/docker/*.argv`, run by `tests/docker_dryrun.sh`. `tests/docker_backend.sh` runs against the daemon only with `JUNO_DOCKER=1` and `debian:trixie` already loaded (`make test-docker`); it removes only the containers it created.
+
+Caveats (`juno probe --backend docker`):
+
+- The docker daemon is root-equivalent: anyone who can reach its socket owns the host. juno adds no boundary of its own; the container is docker's default profile with every capability dropped.
+- `net = nat` is docker's bridge: unlike juno's nat it reaches the LAN and the host. `nat:lan`, `nat:host`, `host`, `shared`, egress rules, proxies and routes are refused.
+- The env is out of every argv, but `docker inspect` shows it to anyone with daemon access.
+- A payload that itself exits 129-159 reads as killed by signal N; 125 means docker itself failed.
+- `exec` has no tty (`-t` is refused for the cell too), and a caller that hangs up stops the docker CLI but not the command inside the container.
+- landlock, masks, bind-cow, nesting, idmap, keep-cap, pass_fd, delegation, disk-max, snapshot-include and broker mounts are refused (ns-only). With a preset, its landlock, `seccomp = strict`, `idmap = full` and `init-dumpable` keys are caveats (`not applied: docker is the boundary`).
 
 ## What a real boot needs (not done)
 

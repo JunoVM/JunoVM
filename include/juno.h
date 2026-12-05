@@ -178,6 +178,8 @@ int        juno_probe(const char *backend, char *report, size_t len);
  * instead of refusing: keys a preset set that a VM does not apply, one "caveat: ... not applied:
  * the VM is the boundary" line each. Empty when it accepted none; returns the bytes written. */
 int        juno_qemu_caveats(char *report, size_t len);
+/* The same for the docker backend: "caveat: ... not applied: docker is the boundary" lines. */
+int        juno_docker_caveats(char *report, size_t len);
 const char *juno_error(void);
 int        juno_cap_from_name(const char *name_or_number);
 

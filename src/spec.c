@@ -109,8 +109,8 @@ const char *juno_spec_env_at(const juno_spec *spec, int i)
 
 int juno_spec_set_backend(juno_spec *spec, const char *name)
 {
-	if (name && strcmp(name, "ns") && strcmp(name, "qemu")) {
-		juno_seterr("unknown backend '%s' (ns or qemu)", name);
+	if (name && strcmp(name, "ns") && strcmp(name, "qemu") && strcmp(name, "docker")) {
+		juno_seterr("unknown backend '%s' (ns, qemu or docker)", name);
 		return -EINVAL;
 	}
 	if (!name || strlen(name) >= sizeof spec->backend)

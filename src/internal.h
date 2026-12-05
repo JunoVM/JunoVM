@@ -17,7 +17,8 @@ struct juno_policy;
 struct juno_ll { char *path; unsigned access; };
 struct juno_fdmap { int src, dst; };
 
-enum { QO_ARCH, QO_MACHINE, QO_KERNEL, QO_INITRD, QO_IMAGE, QO_SHARE, QO_CPUS, QO_IMAGE_CACHE, QO_MAX };
+enum { QO_ARCH, QO_MACHINE, QO_KERNEL, QO_INITRD, QO_IMAGE, QO_SHARE, QO_CPUS, QO_IMAGE_CACHE, QO_DOCKER_IMAGE, QO_MAX };
+#define QO_QEMU_MAX QO_DOCKER_IMAGE	/* qemu.* keys come first, then docker.* */
 extern const char *const juno_qemu_keys[QO_MAX];
 
 struct juno_spec {
@@ -121,7 +122,9 @@ struct juno_backend {
 	int (*dry_run)(const juno_spec *, FILE *out);
 };
 
-extern const struct juno_backend juno_ns_backend, juno_qemu_backend;
+extern const struct juno_backend juno_ns_backend, juno_qemu_backend, juno_docker_backend;
+/* supervisor.c: the name of the cell being supervised, NULL elsewhere (docker names its container) */
+extern const char *juno_cell_name_hint;
 /* supervisor.c: the control connection of the exec request this helper serves; -1 elsewhere.
  * A backend that relays the command itself (qemu) stops when it hangs up. */
 extern int juno_exec_caller_fd;

@@ -1,0 +1,4 @@
+backend = docker
+docker.image = debian:trixie
+user = 1000:1000
+argv = /bin/true

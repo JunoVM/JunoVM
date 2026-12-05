@@ -229,7 +229,7 @@ static int policy_kv(void *ud, const char *key, const char *value)
 		bool req = key[1] == 'e';
 
 		if (!juno_backend_find(value)) {
-			juno_seterr("unknown backend '%s' (ns or qemu)", value);
+			juno_seterr("unknown backend '%s' (ns, qemu or docker)", value);
 			return -EINVAL;
 		}
 		if (!req) {

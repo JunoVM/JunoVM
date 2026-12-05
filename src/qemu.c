@@ -32,7 +32,7 @@
 
 const char *const juno_qemu_keys[QO_MAX] = {
 	"qemu.arch", "qemu.machine", "qemu.kernel", "qemu.initrd", "qemu.image", "qemu.share", "qemu.cpus",
-	"qemu.image-cache",
+	"qemu.image-cache", "docker.image",
 };
 
 #define DEFAULT_MEM_MIB 512
@@ -63,6 +63,12 @@ int juno_qemu_set_opt(juno_spec *spec, int which, const char *value)
 		break;
 	case QO_IMAGE_CACHE:
 		ok = !strcmp(value, "on") || !strcmp(value, "off");
+		break;
+	case QO_DOCKER_IMAGE:	/* a reference in the local daemon: name[:tag][@digest] */
+		ok = *value && *value != '-' && strlen(value) < 256;
+		for (const char *p = value; *p; p++)
+			ok &= (*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') || (*p >= '0' && *p <= '9') ||
+			      strchr("._-/:@", *p);
 		break;
 	case QO_CPUS: {
 		uint64_t n;
@@ -136,6 +142,8 @@ static int newline_refused(const char *name)
 static int qemu_validate(const juno_spec *s)
 {
 	preset_caveats[0] = 0;
+	if (s->qemu_opt[QO_DOCKER_IMAGE])
+		return refuse("docker.image", "belongs to the docker backend");
 	for (char *const *a = s->argv; a && *a; a++)
 		if (strchr(*a, '\n'))
 			return newline_refused("argv");

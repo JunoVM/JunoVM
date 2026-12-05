@@ -6,7 +6,7 @@
 #include <string.h>
 #include <stdlib.h>
 
-static const struct juno_backend *const backends[] = { &juno_ns_backend, &juno_qemu_backend };
+static const struct juno_backend *const backends[] = { &juno_ns_backend, &juno_qemu_backend, &juno_docker_backend };
 
 const struct juno_backend *juno_backend_find(const char *name)
 {
@@ -20,7 +20,7 @@ const struct juno_backend *juno_backend_find(const char *name)
 int juno_backend_need(const struct juno_backend *backend, const char *name)
 {
 	if (!backend) {
-		juno_seterr("backend '%s' is not available (ns or qemu)", name);
+		juno_seterr("backend '%s' is not available (ns, qemu or docker)", name);
 		return -ENOTSUP;
 	}
 	return 0;

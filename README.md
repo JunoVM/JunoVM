@@ -33,7 +33,7 @@ Where it differs:
 - **Locked down by default.** A new cell has no network, no capabilities and `no_new_privs`, and Landlock file rules are added when the kernel has them. You open things up one flag at a time, instead of starting from an open container and closing it.
 - **Built for code you don't trust yet.** Outbound access goes through an egress allow-list or a proxy that can add secret headers on the way out, so an API key never enters the cell. Policy files cap what a cell may ask for, and a cell can be allowed to start child cells only through a broker with a quota.
 - **A library first.** Everything the `juno` command does is in `libjuno`, a C API you can embed in your own program, and there is a Go client for its control socket.
-- **More than one backend.** The same cell description can run on namespaces or, with the `qemu` backend, in a small VM with its own kernel. A `docker` backend is planned too, so that the same cell can run on a machine where Docker is what's available.
+- **More than one backend.** The same cell description can run on namespaces or, with the `qemu` backend, in a small VM with its own kernel. A `docker` backend runs the same cell as a container of a local Docker daemon, from an image already loaded there (`--backend docker --docker.image REF`).
 
 It isn't a drop-in for Docker: there's no Dockerfile, no compose file and no image registry, and it doesn't aim to orchestrate clusters.
 
@@ -190,7 +190,7 @@ Link against `libjuno` (`pkg-config --cflags --libs juno`) and include `juno.h`.
 | `docs/networking.md` | network modes, the egress policy and proxy, published ports |
 | `docs/policy.md` | policy files: limits, allow-lists, writable roots, nesting, inheritance |
 | `docs/snapshots.md` | snapshots, forks and restore |
-| `docs/backends.md` | the `ns` and `qemu` backends, what each one guarantees, how a qemu cell boots |
+| `docs/backends.md` | the `ns`, `qemu` and `docker` backends, what each one guarantees, how a qemu cell boots |
 | `docs/delegation.md` | cells that start child cells through a host broker |
 | `docs/protocol.md` | the control socket protocol |
 | `docs/security.md` | the isolation layers and their honest limits |

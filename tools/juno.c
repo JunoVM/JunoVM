@@ -141,8 +141,8 @@ static void json_error(int err, const char *msg)
 
 static int usage(void)
 {
-	fputs("usage: juno probe [--backend ns|qemu] | version\n"
-	      "       juno run [options] [--backend ns|qemu] [--dry-run] [--quiet] -- cmd [args...]\n"
+	fputs("usage: juno probe [--backend ns|qemu|docker] | version\n"
+	      "       juno run [options] [--backend ns|qemu|docker] [--dry-run] [--quiet] -- cmd [args...]\n"
 	      "       juno sh [--hide PATH] [--ro PATH] [--rw PATH] [--cow PATH] [--allow ...] [-- cmd]\n"
 	      "       juno sh --chroot DIR [--as-root] [--overlay] [--compat] [-- cmd]\n"
 	      "       juno tmux [juno sh options] [--one-cell] [-- tmux args]\n"
@@ -195,7 +195,7 @@ static const char *const value_options[] = {
 	"root", "layer", "bind", "bind-ro", "bind-cow", "tmpfs", "net", "hostname", "env", "cwd", "mem", "pids",
 	"nofile", "cpu-weight", "timeout", "seccomp", "keep-cap", "landlock-ro", "landlock-rw", "init", "init-dumpable",
 	"publish", "restart", "backend", "qemu.arch", "qemu.machine", "qemu.kernel", "qemu.initrd",
-	"qemu.image", "qemu.share", "qemu.cpus", "qemu.image-cache", "max-restarts", "idmap", "user", "preset", "workspace", "broker",
+	"qemu.image", "qemu.share", "qemu.cpus", "qemu.image-cache", "docker.image", "max-restarts", "idmap", "user", "preset", "workspace", "broker",
 	"mem-fallback", "tmp-size", "run-size", "shm-size", "tmpfs-size", "log-max", "egress-deny",
 	"egress-allow", "egress-proxy-allow", "mask", "mask-opt", "policy", "egress-route",
 	"egress-route-header", "secret-source", "snapshot-include", "delegate", "delegate-max-cells", "delegate-max-mem",
@@ -441,6 +441,8 @@ static int run_command(int argc, char **argv, juno_spec **owned)
 				fputs(report, stderr);
 			/* keys a preset set that the backend does not apply, next to the static caveats */
 			if (juno_qemu_caveats(report, sizeof report) > 0)
+				fputs(report, stderr);
+			if (juno_docker_caveats(report, sizeof report) > 0)
 				fputs(report, stderr);
 		}
 		return rc ? fail("dry-run", rc) : 0;

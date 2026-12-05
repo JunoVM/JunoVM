@@ -733,6 +733,7 @@ static void exec_req_free(struct exec_req *r)
 }
 
 int juno_exec_caller_fd = -1;
+const char *juno_cell_name_hint;
 
 static void __attribute__((noreturn))
 handle_exec(struct supervisor *sup, int client_fd, const struct rctx *ctx, struct exec_req *req)
@@ -1877,6 +1878,8 @@ static int serve(const juno_spec *spec, const char *name, int detach, int report
 	};
 	char err[600];
 	int rc, plock = -1;
+
+	juno_cell_name_hint = name;
 
 	unsetenv(JUNO_BROKER_ENV);	/* host side: never a broker client */
 	rc = open_state(&sup, report_fd);

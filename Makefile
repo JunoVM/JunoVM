@@ -10,7 +10,7 @@ LDFLAGS := -Wl,-z,relro,-z,now,-z,noexecstack
 SRCS    := src/spec.c src/error.c src/backend.c src/qemu.c src/probe.c src/specfile.c src/json.c src/ctl.c src/supervisor.c \
            src/ns/start.c src/ns/root.c src/ns/dev.c src/ns/idmap.c src/ns/init.c \
            src/ns/harden.c src/ns/seccomp.c src/ns/landlock.c src/ns/cgroup.c \
-           src/ns/net.c src/ns/fwd.c src/ns/exec.c src/ns/safe.c src/ns/pasta.c src/ns/egress.c src/ns/proxy.c src/ns/route.c src/secret.c src/preset.c src/up.c src/policy.c src/snapshot.c src/image_root.c src/delegate.c src/bclient.c src/imgtar.c src/image.c src/chroot.c
+           src/ns/net.c src/ns/fwd.c src/ns/exec.c src/ns/safe.c src/ns/pasta.c src/ns/egress.c src/ns/proxy.c src/ns/route.c src/secret.c src/preset.c src/up.c src/policy.c src/snapshot.c src/image_root.c src/delegate.c src/bclient.c src/imgtar.c src/image.c src/chroot.c src/docker.c
 OBJS    := $(SRCS:%.c=build/%.o)
 
 # DIVERSITY=1: a seeded function and data layout per build (xdlinker); the
@@ -97,7 +97,7 @@ test: all
 	@export JUNO_TEST_TMP=$$(mktemp -d /tmp/juno-make.XXXXXX); rc=0; \
 	bash tests/run.sh || rc=1; bash tests/shconf.sh || rc=1; ./build/json_fuzz || rc=1; ./build/api_test || rc=1; bash tests/cgroup.sh || rc=1; \
 	bash tests/trial_agent.sh || rc=1; bash tests/trial_mail.sh || rc=1; bash tests/install_test.sh || rc=1; \
-	bash tests/adversarial.sh || rc=1; bash tests/events.sh || rc=1; bash tests/policy.sh || rc=1; bash tests/mask.sh || rc=1; bash tests/secrets.sh || rc=1; bash tests/route_keepalive.sh || rc=1; bash tests/snapshot.sh || rc=1; bash tests/image_root.sh || rc=1; bash tests/cow.sh || rc=1; bash tests/sh.sh || rc=1; bash tests/chroot_opts.sh || rc=1; bash tests/delegate.sh || rc=1; bash tests/disk.sh || rc=1; bash tests/qemu_dryrun.sh || rc=1; bash tests/qemu_boot.sh || rc=1; bash tests/qemu_exec.sh || rc=1; bash tests/qemu_image.sh || rc=1; bash tests/qinit_test.sh || rc=1; bash tests/backends.sh || rc=1; bash tests/apparmor.sh || rc=1; bash tests/imgtar.sh || rc=1; bash tests/image_store.sh || rc=1; $(MAKE) -s test-go || rc=1; \
+	bash tests/adversarial.sh || rc=1; bash tests/events.sh || rc=1; bash tests/policy.sh || rc=1; bash tests/mask.sh || rc=1; bash tests/secrets.sh || rc=1; bash tests/route_keepalive.sh || rc=1; bash tests/snapshot.sh || rc=1; bash tests/image_root.sh || rc=1; bash tests/cow.sh || rc=1; bash tests/sh.sh || rc=1; bash tests/chroot_opts.sh || rc=1; bash tests/delegate.sh || rc=1; bash tests/disk.sh || rc=1; bash tests/qemu_dryrun.sh || rc=1; bash tests/docker_dryrun.sh || rc=1; bash tests/docker_backend.sh || rc=1; bash tests/qemu_boot.sh || rc=1; bash tests/qemu_exec.sh || rc=1; bash tests/qemu_image.sh || rc=1; bash tests/qinit_test.sh || rc=1; bash tests/backends.sh || rc=1; bash tests/apparmor.sh || rc=1; bash tests/imgtar.sh || rc=1; bash tests/image_store.sh || rc=1; $(MAKE) -s test-go || rc=1; \
 	$(MAKE) -s check-tmp || rc=1; exit $$rc
 
 # Go client tests (stdlib only); JUNO_BIN picks the juno binary under test. SKIP without a go toolchain.
@@ -109,6 +109,10 @@ test-go: all
 	sed -n 's/^--- PASS: \([A-Za-z0-9_]*\).*/PASS go-\1 - go test/p; s/^--- SKIP: \([A-Za-z0-9_]*\).*/SKIP go-\1 - go test/p; s/^--- FAIL: \([A-Za-z0-9_]*\).*/FAIL go-\1 - go test/p' $$d/out; \
 	if [ $$rc -ne 0 ]; then grep -v '^=== ' $$d/out | head -40; fi; \
 	$(CURDIR)/build/juno rmtree "$$d"; exit $$rc
+
+test-docker: all
+	@bash tests/docker_dryrun.sh
+	@JUNO_DOCKER=1 bash tests/docker_backend.sh
 
 test-qemu: all
 	@bash tests/qemu_dryrun.sh

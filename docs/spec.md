@@ -67,6 +67,7 @@ Which keys each backend accepts. `refused` stops a start with an error naming th
 | `qemu.share` | no | yes | `virtiofs` or `9p` |
 | `qemu.cpus` | no | yes |  |
 | `qemu.image-cache` | no | yes | `on` or `off` (backends.md) |
+| `docker.image` | no | no | the docker backend's root: an image REF already in the local daemon, never pulled (backends.md) |
 | `root` | yes | caveat | `host-ro` and `dir:PATH` map; `overlay` and `image:NAME` are refused (use `dir:PATH` or `qemu.image`); path may not contain a comma or newline |
 | `layer` | yes | refused | `root = overlay` is ns-only |
 | `bind` | yes | yes | shared into the guest; source may not contain a comma or newline |

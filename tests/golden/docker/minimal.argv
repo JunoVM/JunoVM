@@ -1,0 +1,17 @@
+# run
+docker
+run
+-d
+--name=juno-@CELL@
+--label=juno.cell=@CELL@
+--pull=never
+--read-only
+--cap-drop=ALL
+--security-opt=no-new-privileges
+--log-driver=local
+--init
+--user=1000:1000
+--network=none
+--mount=type=tmpfs,dst=/tmp
+--entrypoint=/bin/true
+debian:trixie
