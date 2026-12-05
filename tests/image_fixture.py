@@ -67,4 +67,14 @@ write_tree(os.path.join(out, "ocidir"), o)
 write_tree(os.path.join(out, "bad"), o, tamper=l2gz)
 with open(os.path.join(out, "rootfs.tar.gz"), "wb") as f:
     f.write(gzip.compress(tarbytes([("bin", None), ("bin/tool", b"t\n")]), mtime=0))
+# docker save with a gzipped layer: stored under its diff_id, shared with the plain one
+def docker_gz(name, cfgb):
+    d = [("manifest.json", json.dumps([{"Config": sha(cfgb) + ".json", "Layers": ["l1/layer.tar", "l2/layer.tar.gz"]}]).encode()),
+         (sha(cfgb) + ".json", cfgb), ("l1", None), ("l1/layer.tar", l1), ("l2", None), ("l2/layer.tar.gz", l2gz)]
+    with open(os.path.join(out, name), "wb") as f:
+        f.write(tarbytes(d))
+docker_gz("dockergz.tar", cfg)
+badcfg = json.dumps({"architecture": "amd64", "os": "linux",
+    "rootfs": {"type": "layers", "diff_ids": ["sha256:" + sha(l1), "sha256:" + sha(l2gz)]}}).encode()
+docker_gz("dockergz-bad.tar", badcfg)
 print(sha(l1), sha(l2), sha(cfg))

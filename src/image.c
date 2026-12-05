@@ -272,7 +272,53 @@ static int fail(int rc, const char *fmt, const char *a, const char *b)
 	return rc;
 }
 
-/* extract blob fd as layer key HEX unless present; read-only once in place */
+/* sha256 of the uncompressed layer (its diff_id); leaves fd rewound */
+static int diff_id(int fd, char hex[65])
+{
+	const char *comp = compression(fd);
+	struct sha256 s;
+	char buf[65536];
+	ssize_t n;
+	int p[2], st, rc = 0;
+	pid_t pid;
+
+	if (!comp)
+		return sha_fd(fd, hex);
+	if (lseek(fd, 0, SEEK_SET) < 0 || pipe2(p, O_CLOEXEC) < 0)
+		return -errno;
+	if ((pid = fork()) < 0) {
+		rc = -errno;
+		close(p[0]);
+		close(p[1]);
+		return rc;
+	}
+	if (pid == 0) {
+		if (dup2(fd, 0) < 0 || dup2(p[1], 1) < 0)
+			_exit(126);
+		if (syscall(SYS_close_range, 3U, ~0U, 0U) < 0)
+			for (int i = 3; i < 1024; i++)
+				close(i);
+		execlp(comp, comp, "-dc", (char *)NULL);
+		_exit(127);
+	}
+	close(p[1]);
+	sha_init(&s);
+	while ((n = read(p[0], buf, sizeof buf)) > 0)
+		sha_update(&s, buf, n);
+	if (n < 0)
+		rc = -errno;
+	close(p[0]);
+	while (waitpid(pid, &st, 0) < 0 && errno == EINTR)
+		;
+	if (!rc && (!WIFEXITED(st) || WEXITSTATUS(st)))
+		rc = WIFEXITED(st) && WEXITSTATUS(st) == 127 ? -ENOENT : -EIO;
+	if (rc)
+		return fail(rc, "%s -dc: %s", comp, rc == -ENOENT ? "not found on this host" : "corrupt or truncated layer");
+	sha_hex(&s, hex);
+	return lseek(fd, 0, SEEK_SET) < 0 ? -errno : 0;
+}
+
+/* extract blob fd as layer key HEX (its diff_id) unless present; read-only once in place */
 static int add_layer(struct import *im, int fd, const char *hex)
 {
 	char dst[PATH_MAX], tmp[PATH_MAX], err[256] = "";
@@ -405,14 +451,28 @@ again:
 		rc = fail(-EINVAL, "manifest has no layers%s%s", "", "");
 		goto out;
 	}
-	for (const struct json *l = ls->child; l; l = l->next) {
-		char hex[65];
+	const struct json *diffs = json_get(json_get(im->config, "rootfs"), "diff_ids");
+	const struct json *d = diffs && diffs->type == JSON_ARR ? diffs->child : NULL;
+
+	for (const struct json *l = ls->child; l; l = l->next, d = d ? d->next : NULL) {
+		char hex[65], diff[65];
+		const char *want = d && d->type == JSON_STR ? d->s : NULL;
 
 		if ((fd = open_blob(im, json_get_str(l, "digest"), hex)) < 0) {
 			rc = fd;
 			goto out;
 		}
-		rc = add_layer(im, fd, hex);
+		if ((rc = diff_id(fd, diff))) {
+			close(fd);
+			goto out;
+		}
+		if (!want || strncmp(want, "sha256:", 7) || strcmp(want + 7, diff)) {
+			close(fd);
+			rc = fail(-EBADMSG, "layer %s: uncompressed content is sha256:%s, not the config's diff_id",
+				  json_get_str(l, "digest"), diff);
+			goto out;
+		}
+		rc = add_layer(im, fd, diff);
 		close(fd);
 		if (rc)
 			goto out;
@@ -488,17 +548,25 @@ static int import_docker(struct import *im)
 			close(fd);
 			goto out;
 		}
-		/* uncompressed layers must match the config's diff_id; blob names must match their bytes */
+		/* blob names must match their bytes; every layer, uncompressed, must match the config's diff_id */
 		const char *lb = strrchr(lp, '/') ? strrchr(lp, '/') + 1 : lp;
-		int blobname = !strncmp(lp, "blobs/sha256/", 13);
+		char diff[65];
 
-		if ((!compression(fd) && (!want || strncmp(want, "sha256:", 7) || strcmp(want + 7, hex))) ||
-		    (blobname && strcmp(lb, hex))) {
+		if (!strncmp(lp, "blobs/sha256/", 13) && strcmp(lb, hex)) {
 			close(fd);
 			rc = fail(-EBADMSG, "layer digest mismatch: %s is sha256:%s", lp, hex);
 			goto out;
 		}
-		rc = add_layer(im, fd, hex);
+		if ((rc = diff_id(fd, diff))) {
+			close(fd);
+			goto out;
+		}
+		if (!want || strncmp(want, "sha256:", 7) || strcmp(want + 7, diff)) {
+			close(fd);
+			rc = fail(-EBADMSG, "layer diff_id mismatch: %s is sha256:%s uncompressed", lp, diff);
+			goto out;
+		}
+		rc = add_layer(im, fd, diff);
 		close(fd);
 		if (rc)
 			goto out;
@@ -655,8 +723,10 @@ int juno_image_import(const char *path, const char *name, char *digest, size_t d
 	} else {
 		char hex[65];
 
+		char diff[65];
+
 		im.format = "rootfs";
-		if ((rc = sha_fd(fd, hex)) || (rc = add_layer(&im, fd, hex)))
+		if ((rc = sha_fd(fd, hex)) || (rc = diff_id(fd, diff)) || (rc = add_layer(&im, fd, diff)))
 			goto out;
 		snprintf(im.digest, sizeof im.digest, "sha256:%s", hex);
 	}

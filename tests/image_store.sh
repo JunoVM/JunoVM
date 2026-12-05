@@ -28,8 +28,15 @@ chk inspect "layers bottom first, Env, WorkingDir, Entrypoint, Cmd, User from th
 "$JUNO" image import "$F/oci.tar" oci-tar >/dev/null && "$JUNO" image import "$F/ocidir" oci-dir >/dev/null; r=$?
 chk import-oci "OCI layout as tar and as directory (gzip layer)"
 n=$(ls "$S/layers" | wc -l)
-[ "$n" = 3 ]; r=$?
-chk layer-dedup "the uncompressed layer shared with the docker archive is stored once ($n dirs)"
+[ "$n" = 2 ] && [ "$(ls "$S/layers")" = "$(printf 'sha256-%s\n' $L1 $L2 | sort)" ]; r=$?
+chk layer-dedup "layers keyed by diff_id: the gzipped OCI layer shares the docker one ($n dirs)"
+o=$("$JUNO" image import "$F/dockergz.tar" dgz 2>&1) && [ "$(ls "$S/layers" | wc -l)" = 2 ] &&
+	"$JUNO" image inspect dgz | grep -q "sha256-$L2"; r=$?
+chk docker-gz-diffid "docker-save gzipped layer verified against diff_ids and keyed by it ($o)"
+o=$("$JUNO" image import "$F/dockergz-bad.tar" dgzbad 2>&1); rc=$?
+[ $rc -ne 0 ] && echo "$o" | grep -q "diff_id" && [ ! -e "$S/names/dgzbad.json" ] && [ "$(ls "$S/layers" | wc -l)" = 2 ]; r=$?
+chk docker-gz-mismatch "a gzipped docker layer not matching its diff_id is refused ($o)"
+"$JUNO" image rm dgz >/dev/null
 "$JUNO" image ls --json | python3 -I -c 'import json,sys
 j=json.load(sys.stdin); assert j["ok"] and sorted(i["name"] for i in j["images"])==["deb:1","oci-dir","oci-tar"]'; r=$?
 chk ls-json "ls --json lists the three names"
@@ -37,7 +44,7 @@ chk ls-json "ls --json lists the three names"
 chk ls "plain ls: header and three rows"
 
 o=$("$JUNO" image import "$F/bad" bad 2>&1); rc=$?
-[ $rc -ne 0 ] && echo "$o" | grep -q "digest mismatch" && [ ! -e "$S/names/bad.json" ] && [ "$(ls "$S/layers" | wc -l)" = 3 ]; r=$?
+[ $rc -ne 0 ] && echo "$o" | grep -q "digest mismatch" && [ ! -e "$S/names/bad.json" ] && [ "$(ls "$S/layers" | wc -l)" = 2 ]; r=$?
 chk digest-mismatch "a tampered blob is refused, nothing recorded ($o)"
 r=0
 for n in ../x a/b .hid 'a b' '' x..y; do
@@ -50,8 +57,8 @@ chk import-rootfs "a plain rootfs tar.gz is one layer"
 "$JUNO" image rm plain; r=$?
 chk rm-rootfs "rm of a single-layer image"
 
-"$JUNO" image rm deb:1 && [ ! -e "$S/names/deb:1.json" ] && [ -d "$S/layers/sha256-$L1" ] && [ ! -e "$S/layers/sha256-$L2" ]; r=$?
-chk rm-shared "rm keeps the layer the OCI images still use, drops the docker-only one"
+"$JUNO" image rm deb:1 && [ ! -e "$S/names/deb:1.json" ] && [ -d "$S/layers/sha256-$L1" ] && [ -d "$S/layers/sha256-$L2" ]; r=$?
+chk rm-shared "rm keeps the layers the OCI images still use"
 "$JUNO" image rm oci-tar && [ -d "$S/layers/sha256-$L1" ] && "$JUNO" image rm oci-dir &&
 	[ -z "$(ls -A "$S/layers")" ] && [ -z "$(ls -A "$S/names")" ]; r=$?
 chk rm-last "the last name takes the remaining layers with it"
