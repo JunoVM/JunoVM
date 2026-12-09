@@ -93,8 +93,13 @@ build/juno_helper32: tests/helper32.c
 	@mkdir -p build
 	-@$(CC) -m32 -nostdlib -static -ffreestanding -fno-pic -no-pie -fno-stack-protector -O1 -o $@ $< 2>/dev/null || rm -f $@
 
+# serialize suite runs across checkouts; private runtime dir per run
+test-locked:
+	@flock $(JUNO_TEST_LOCK) sh -c 'd=$$(mktemp -d /tmp/jx.XXXX); XDG_RUNTIME_DIR=$$d $(MAKE) test; rc=$$?; rmdir $$d 2>/dev/null; exit $$rc'
+
 test: all
-	@export JUNO_TEST_TMP=$$(mktemp -d /tmp/juno-make.XXXXXX); rc=0; \
+	@if [ -e /run/user/$$(id -u)/juno ]; then export JUNO_TEST_RUNUSER_PRE=1; else export JUNO_TEST_RUNUSER_PRE=0; fi; \
+	export JUNO_TEST_TMP=$$(mktemp -d /tmp/juno-make.XXXXXX); rc=0; \
 	bash tests/run.sh || rc=1; bash tests/shconf.sh || rc=1; ./build/json_fuzz || rc=1; ./build/api_test || rc=1; bash tests/cgroup.sh || rc=1; \
 	bash tests/trial_agent.sh || rc=1; bash tests/trial_mail.sh || rc=1; bash tests/install_test.sh || rc=1; \
 	bash tests/adversarial.sh || rc=1; bash tests/events.sh || rc=1; bash tests/policy.sh || rc=1; bash tests/mask.sh || rc=1; bash tests/secrets.sh || rc=1; bash tests/route_keepalive.sh || rc=1; bash tests/snapshot.sh || rc=1; bash tests/image_root.sh || rc=1; bash tests/cow.sh || rc=1; bash tests/sh.sh || rc=1; bash tests/chroot_opts.sh || rc=1; bash tests/delegate.sh || rc=1; bash tests/disk.sh || rc=1; bash tests/qemu_dryrun.sh || rc=1; bash tests/docker_dryrun.sh || rc=1; bash tests/docker_backend.sh || rc=1; bash tests/qemu_boot.sh || rc=1; bash tests/qemu_hostcell.sh || rc=1; bash tests/qemu_exec.sh || rc=1; bash tests/qemu_image.sh || rc=1; bash tests/qinit_test.sh || rc=1; bash tests/backends.sh || rc=1; bash tests/apparmor.sh || rc=1; bash tests/imgtar.sh || rc=1; bash tests/image_store.sh || rc=1; $(MAKE) -s test-go || rc=1; \
@@ -102,6 +107,7 @@ test: all
 
 # Go client tests (stdlib only); JUNO_BIN picks the juno binary under test. SKIP without a go toolchain.
 JUNO_BIN ?= $(CURDIR)/build/juno
+JUNO_TEST_LOCK ?= /tmp/juno-suite.lock
 test-go: all
 	@if ! command -v go >/dev/null 2>&1; then echo "SKIP go-tests - no go toolchain on this host"; exit 0; fi; \
 	d=$$(mktemp -d "$${JUNO_TEST_TMP:-/tmp}/juno-go.XXXXXX"); \
@@ -175,7 +181,9 @@ test-adversarial: all
 # (other juno users may have their own /tmp/juno-* directories: they are not ours to judge)
 check-tmp:
 	@l=$$(ls -A "$$JUNO_TEST_TMP" 2>/dev/null | tr '\n' ' '); \
-	if [ -z "$$l" ]; then echo "PASS no-leftover-tmp-dirs - nothing left under this run's private tree $$JUNO_TEST_TMP"; rmdir "$$JUNO_TEST_TMP"; else echo "FAIL no-leftover-tmp-dirs - $$JUNO_TEST_TMP: $$l"; exit 1; fi
+	if [ -z "$$l" ]; then echo "PASS no-leftover-tmp-dirs - nothing left under this run's private tree $$JUNO_TEST_TMP"; rmdir "$$JUNO_TEST_TMP"; else echo "FAIL no-leftover-tmp-dirs - $$JUNO_TEST_TMP: $$l"; exit 1; fi; \
+	u=/run/user/$$(id -u)/juno; \
+	if [ "$$JUNO_TEST_RUNUSER_PRE" = 0 ] && [ -e "$$u" ]; then echo "FAIL no-run-user-juno - $$u was created by the suite"; exit 1; else echo "PASS no-run-user-juno - $$u not created by the suite"; fi
 
 # The whole suite under AddressSanitizer + UBSan. The in-cell helpers stay unsanitized.
 ASAN     := -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer -static-libasan
@@ -299,4 +307,4 @@ fuzz-run: fuzz
 
 FORCE:
 
-.PHONY: FORCE all test test-qemu test-go test-adversarial test-cgroup test-diverse test-asan check-tmp install uninstall clean fuzz fuzz-run initrd
+.PHONY: FORCE all test test-locked test-qemu test-go test-adversarial test-cgroup test-diverse test-asan check-tmp install uninstall clean fuzz fuzz-run initrd

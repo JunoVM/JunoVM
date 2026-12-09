@@ -2,7 +2,7 @@
 
 How each limit of the `ns` backend is enforced, and what `tests/cgroup.sh` verified on the
 reference host (Linux 6.12, cgroup v2, systemd user manager delegating `cpu memory pids`,
-`/tmp` on tmpfs). `tests/cgroup.sh` reruns itself in `systemd-run --user --scope -p Delegate=yes`;
+`/tmp` on tmpfs). `tests/cgroup.sh` reruns itself (only with `JUNO_TEST_SYSTEMD_SCOPE=1`) in `systemd-run --user --scope -p Delegate=yes`;
 each check that cannot run prints `SKIP` with the reason.
 
 | Limit | With a delegated cgroup | Without one | Verified |

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Copyright 2026, Dario Casalinuovo.
 # SPDX-License-Identifier: LGPL-2.1-or-later
-# Reruns the cgroup tests inside a delegated systemd user scope.
+# Reruns the cgroup tests inside a delegated systemd user scope (only with JUNO_TEST_SYSTEMD_SCOPE=1).
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$(dirname "$0")/procs.sh"
 JUNO=${JUNO:-$ROOT/build/juno}
@@ -61,6 +61,11 @@ if [ -z "$JUNO_IN_SCOPE" ]; then
 	fi
 	if ! command -v systemd-run >/dev/null; then
 		skp cgroup-all "systemd-run not installed"
+		summary
+		exit
+	fi
+	if [ "${JUNO_TEST_SYSTEMD_SCOPE:-}" != 1 ]; then
+		skp cgroup-all "systemd scope rerun needs JUNO_TEST_SYSTEMD_SCOPE=1"
 		summary
 		exit
 	fi

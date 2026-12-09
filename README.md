@@ -67,6 +67,7 @@ Other targets:
 
 ```
 make test              # the full suite: functional tests, trials, install test, adversarial tests
+make test-locked       # make test under flock $JUNO_TEST_LOCK with a private XDG_RUNTIME_DIR
 make test-asan         # the same under AddressSanitizer and UBSan
 make test-adversarial  # only the escape attempts
 make initrd            # build/juno-initrd.img, the guest init for the qemu backend (needs cpio)
