@@ -157,11 +157,11 @@ static int usage(void)
 	      "       juno image import FILE|DIR NAME | image ls | image inspect NAME | image rm NAME\n"
 	      "       --json (run -d --name, ps, rm, up, down, snapshot*, restore, fork -d): result on stdout\n"
 	      "run options: --name NAME  -d  --spec FILE  --root host-ro|dir:PATH|overlay[:UPPER]|image:NAME\n"
-	      "  --layer PATH  --bind SRC:DST  --bind-ro SRC:DST  --bind-cow SRC:DST[:UPPER]\n  --tmpfs DST  --net none|host|shared:NAME\n"
+	      "  --layer PATH  --overlay DST:LOWER[:LOWER...]  --bind SRC:DST  --bind-ro SRC:DST  --bind-cow SRC:DST[:UPPER]\n  --tmpfs DST  --net none|host|shared:NAME\n"
 	      "  --publish [ADDR:]HOSTPORT:CELLPORT  --hostname N  --env K=V  --cwd P  --mem BYTES\n"
 	      "  --pids N  --nofile N  --cpu-weight N  --timeout SECONDS  --seccomp default|strict|off|allowlist|learn|file:PATH\n"
 	      "  --keep-cap CAP  --landlock-ro PATH  --landlock-rw PATH  --init tiny|none  --init-dumpable yes|no  --nesting\n"
-	      "  --restart no|on-failure|always  --max-restarts N  --compat32  --legacy  -t\n"
+	      "  --restart no|on-failure|always  --max-restarts N  --compat32  --legacy  --legacy-layers FILE  --legacy-home DIR[:SKEL]  -t\n"
 	      "  --mount allow  --userspec USER[:GROUP]  --groups G1,G2  --host-ns pid|net|ipc|uts  --isolate\n"
 	      "  --proc fresh|host|none  --sys none|host  --dev cell|host|none  --pristine-root yes  --ctty keep\n"
 	      "  --net nat[:lan|:host]  --mem-fallback rlimit  --tmp-size N  --run-size N  --shm-size N\n"
@@ -202,7 +202,7 @@ static const char *const value_options[] = {
 	"egress-allow", "egress-proxy-allow", "mask", "mask-opt", "policy", "egress-route",
 	"egress-route-header", "secret-source", "snapshot-include", "delegate", "delegate-max-cells", "delegate-max-mem",
 	"delegate-max-pids", "delegate-max-disk", "disk-max", "apparmor", "apparmor-opt",
-	"mount", "userspec", "groups", "host-ns", "proc", "sys", "dev", "pristine-root", "ctty",
+	"overlay", "mount", "userspec", "groups", "host-ns", "proc", "sys", "dev", "pristine-root", "ctty",
 };
 
 static int is_value_option(const char *key)
@@ -290,6 +290,129 @@ static int apply_legacy(juno_spec *spec)
 	return rc ? -EINVAL : 0;
 }
 
+/* Copy a skeleton tree (dirs, files, symlinks) into dst; existing entries are left alone. */
+static int copy_skel(const char *src, const char *dst)
+{
+	DIR *d = opendir(src);
+	struct dirent *e;
+	int rc = 0;
+
+	if (!d)
+		return -errno;
+	if (mkdir(dst, 0755) < 0 && errno != EEXIST) {
+		closedir(d);
+		return -errno;
+	}
+	while (!rc && (e = readdir(d))) {
+		char from[PATH_MAX], to[PATH_MAX];
+		struct stat st;
+
+		if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, ".."))
+			continue;
+		snprintf(from, sizeof from, "%s/%s", src, e->d_name);
+		snprintf(to, sizeof to, "%s/%s", dst, e->d_name);
+		if (lstat(from, &st) < 0)
+			continue;
+		if (S_ISDIR(st.st_mode)) {
+			rc = copy_skel(from, to);
+		} else if (S_ISLNK(st.st_mode)) {
+			char target[PATH_MAX];
+			ssize_t n = readlink(from, target, sizeof target - 1);
+
+			if (n > 0) {
+				target[n] = 0;
+				if (symlink(target, to) < 0 && errno != EEXIST)
+					rc = -errno;
+			}
+		} else if (S_ISREG(st.st_mode)) {
+			int in = open(from, O_RDONLY | O_CLOEXEC);
+			int out = open(to, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, st.st_mode & 0777);
+			char buf[16384];
+			ssize_t n;
+
+			if (out < 0 && errno != EEXIST)
+				rc = -errno;
+			while (in >= 0 && out >= 0 && (n = read(in, buf, sizeof buf)) > 0) {
+				if (write(out, buf, n) != n) {
+					rc = -EIO;
+					break;
+				}
+			}
+			if (in >= 0)
+				close(in);
+			if (out >= 0)
+				close(out);
+		}
+	}
+	closedir(d);
+	return rc;
+}
+
+/* --legacy-layers FILE: /boot/system in the cell is an overlay of the layers listed in FILE
+ * (one absolute path per line, topmost first). The host /boot is the kernel directory, so
+ * the cell gets its own /boot. */
+static int legacy_layers(juno_spec *spec, const char *file)
+{
+	char line[PATH_MAX], lowers[4096] = "", opt[4096 + 32];
+	FILE *fp = fopen(file, "r");
+	size_t len = 0;
+	int rc;
+
+	if (!fp) {
+		fprintf(stderr, "juno: %s: %s\n", file, strerror(errno));
+		return -errno;
+	}
+	while (fgets(line, sizeof line, fp)) {
+		size_t n = strcspn(line, "\n");
+
+		line[n] = 0;
+		if (!n || line[0] == '#')
+			continue;
+		if (line[0] != '/' || len + n + 2 >= sizeof lowers) {
+			fclose(fp);
+			return -EINVAL;
+		}
+		len += snprintf(lowers + len, sizeof lowers - len, "%s%s", len ? ":" : "", line);
+	}
+	fclose(fp);
+	if (!len)
+		return -EINVAL;
+	rc = juno_spec_set_option(spec, "tmpfs", "/boot");
+	snprintf(opt, sizeof opt, "/boot/system:%s", lowers);
+	rc |= juno_spec_set_option(spec, "overlay", opt);
+	return rc ? -EINVAL : 0;
+}
+
+/* --legacy-home DIR[:SKEL]: /boot/home is DIR (made from SKEL when missing). */
+static int legacy_home(juno_spec *spec, const char *value)
+{
+	char dir[PATH_MAX], opt[PATH_MAX + 16];
+	const char *skel = strchr(value, ':');
+	struct stat st;
+	int rc = 0;
+
+	snprintf(dir, sizeof dir, "%.*s", skel ? (int)(skel - value) : (int)strlen(value), value);
+	if (dir[0] != '/')
+		return -EINVAL;
+	if (stat(dir, &st) < 0) {
+		char *slash;
+
+		for (slash = dir + 1; (slash = strchr(slash, '/')); slash++) {
+			*slash = 0;
+			mkdir(dir, 0755);
+			*slash = '/';
+		}
+		rc = skel ? copy_skel(skel + 1, dir) : (mkdir(dir, 0755) < 0 ? -errno : 0);
+		if (rc)
+			return rc;
+	}
+	snprintf(opt, sizeof opt, "%s:/boot/home", dir);
+	rc = juno_spec_set_option(spec, "bind", opt);
+	rc |= juno_spec_set_option(spec, "landlock-rw", dir);
+	rc |= juno_spec_set_option(spec, "env", "HOME=/boot/home");
+	return rc ? -EINVAL : 0;
+}
+
 /* Presets come first, everything else overrides them. */
 static int apply_presets(int argc, char **argv, juno_spec *spec)
 {
@@ -340,6 +463,14 @@ static int parse_run_options(int argc, char **argv, juno_spec *spec, struct run_
 			rc = apply_legacy(spec);
 			if (rc)
 				return fail("legacy", rc);
+			continue;
+		}
+		if ((!strcmp(arg, "--legacy-layers") || !strcmp(arg, "--legacy-home")) && i + 1 < argc) {
+			rc = !strcmp(arg, "--legacy-layers") ? legacy_layers(spec, argv[i + 1])
+							     : legacy_home(spec, argv[i + 1]);
+			if (rc)
+				return fail("legacy", rc);
+			i++;
 			continue;
 		}
 		if (!strcmp(arg, "--compat32")) {

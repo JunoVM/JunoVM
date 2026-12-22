@@ -407,13 +407,20 @@ static void mount_cow(struct ns_ctx *ctx, int root_fd, const struct juno_mount *
 	int pin = -1, lpin = -1, rc;
 	size_t len;
 
-	check_overlay_path(ctx, mnt->lower, "lower");
+	if (strchr(mnt->lower, ',')) {
+		errno = EINVAL;
+		STEP("overlay lower %s", mnt->lower);
+	}
 	check_overlay_path(ctx, mnt->src, "upper");
 	ns_fmt(work, sizeof work, "%s.work", mnt->src);
 	if (pinned) {
 		pin = pin_open(ctx, pinned);
 		ns_fmt(upper, sizeof upper, "/proc/self/fd/%d", pin);
 		/* the lower was checked with the upper: pin it too, the kernel would follow symlinks */
+		if (strchr(mnt->lower, ':')) {
+			errno = ENOTSUP;
+			STEP("overlay %s: several layers cannot be pinned", mnt->dst);
+		}
 		lpin = pin_open(ctx, mnt->lower);
 		ns_fmt(lower, sizeof lower, "/proc/self/fd/%d", lpin);
 	}

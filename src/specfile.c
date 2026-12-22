@@ -145,6 +145,23 @@ static int split_bind(juno_spec *spec, const char *arg, unsigned flags)
 	return rc;
 }
 
+/* overlay = DST:LOWER[:LOWER...], topmost lower first */
+static int opt_overlay(juno_spec *spec, const char *value)
+{
+	const char *lowers = strchr(value, ':');
+	char *dst;
+	int rc;
+
+	if (!lowers || lowers == value)
+		return -EINVAL;
+	dst = strndup(value, lowers - value);
+	if (!dst)
+		return -ENOMEM;
+	rc = juno_spec_add_cow(spec, lowers + 1, dst, NULL);
+	free(dst);
+	return rc;
+}
+
 static int opt_bind_cow(juno_spec *spec, const char *value)
 {
 	char *copy = strdup(value), *dst, *upper;
@@ -678,7 +695,7 @@ static const struct spec_option {
 	{ "qemu.share", opt_q_share }, { "qemu.cpus", opt_q_cpus },
 	{ "qemu.image-cache", opt_q_image_cache }, { "qemu.host-cell", opt_q_host_cell }, { "qemu.inner", opt_q_inner }, { "docker.image", opt_docker_image },
 	{ "root", opt_root }, { "layer", opt_layer }, { "bind", opt_bind }, { "bind-ro", opt_bind_ro },
-	{ "bind-cow", opt_bind_cow },
+	{ "bind-cow", opt_bind_cow }, { "overlay", opt_overlay },
 	{ "tmpfs", opt_tmpfs }, { "net", opt_net }, { "hostname", opt_hostname }, { "env", opt_env },
 	{ "apparmor", opt_apparmor }, { "apparmor-opt", opt_apparmor_opt },
 	{ "disk-max", opt_disk_max }, { "cwd", opt_cwd }, { "mem", opt_mem }, { "pids", opt_pids }, { "nofile", opt_nofile },
@@ -987,6 +1004,14 @@ static void write_mounts(const juno_spec *spec, FILE *fp)
 		}
 		if (mount->kind == JUNO_MOUNT_MASK) {
 			juno_put_key_value(fp, mount->flags & JUNO_MNT_OPT ? "mask-opt" : "mask", mount->dst);
+			continue;
+		}
+		if (mount->kind == JUNO_MOUNT_COW && strchr(mount->lower, ':')) {
+			fputs("overlay = ", fp);
+			put_escaped(fp, mount->dst);
+			fputc(':', fp);
+			put_escaped(fp, mount->lower);
+			fputc('\n', fp);
 			continue;
 		}
 		if (mount->kind == JUNO_MOUNT_COW) {

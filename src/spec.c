@@ -198,9 +198,14 @@ int juno_spec_add_cow(juno_spec *spec, const char *lower, const char *dst, const
 {
 	int rc;
 
+	/* lower may hold several layers, topmost first, separated by ':' */
 	if (!lower || lower[0] != '/' || TOO_LONG(lower) || (upper && upper[0] != '/') ||
-	    (upper && strpbrk(upper, ",:")) || strpbrk(lower, ",:"))
+	    (upper && strpbrk(upper, ",:")) || strchr(lower, ','))
 		return -EINVAL;
+	for (const char *p = lower; (p = strchr(p, ':')); p++) {
+		if (p[1] != '/')
+			return -EINVAL;
+	}
 	rc = juno_spec_add_mount(spec, JUNO_MOUNT_COW, upper, dst, 0);
 	if (rc)
 		return rc;
