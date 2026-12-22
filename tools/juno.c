@@ -161,7 +161,7 @@ static int usage(void)
 	      "  --publish [ADDR:]HOSTPORT:CELLPORT  --hostname N  --env K=V  --cwd P  --mem BYTES\n"
 	      "  --pids N  --nofile N  --cpu-weight N  --timeout SECONDS  --seccomp default|strict|off|allowlist|learn|file:PATH\n"
 	      "  --keep-cap CAP  --landlock-ro PATH  --landlock-rw PATH  --init tiny|none  --init-dumpable yes|no  --nesting\n"
-	      "  --restart no|on-failure|always  --max-restarts N  --compat32  -t\n"
+	      "  --restart no|on-failure|always  --max-restarts N  --compat32  --legacy  -t\n"
 	      "  --mount allow  --userspec USER[:GROUP]  --groups G1,G2  --host-ns pid|net|ipc|uts  --isolate\n"
 	      "  --proc fresh|host|none  --sys none|host  --dev cell|host|none  --pristine-root yes  --ctty keep\n"
 	      "  --net nat[:lan|:host]  --mem-fallback rlimit  --tmp-size N  --run-size N  --shm-size N\n"
@@ -244,6 +244,40 @@ static int load_base_spec(int argc, char **argv, juno_spec **spec)
 	return 0;
 }
 
+/* --legacy: shared host pids and ipc, the session's nexus devices and runtime dir, the real
+ * root and home, the caller's own uid/gid mapped as itself. */
+static int apply_legacy(juno_spec *spec)
+{
+	char buf[PATH_MAX + 32], run[64];
+	const char *home = getenv("HOME");
+	int uid = (int)getuid();
+	int rc;
+
+	rc = juno_spec_set_option(spec, "root", "dir:/");
+	rc |= juno_spec_set_option(spec, "host-ns", "pid");
+	rc |= juno_spec_set_option(spec, "host-ns", "ipc");
+	rc |= juno_spec_set_option(spec, "dev", "host");
+	rc |= juno_spec_set_option(spec, "net", "host");
+	snprintf(buf, sizeof buf, "%d:%d", uid, (int)getgid());
+	rc |= juno_spec_set_option(spec, "user", buf);
+	snprintf(buf, sizeof buf, "/run/user/%d", uid);
+	snprintf(run, sizeof run, "/run/user/%d:/run/user/%d", uid, uid);
+	rc |= juno_spec_set_option(spec, "bind", run);
+	snprintf(buf, sizeof buf, "XDG_RUNTIME_DIR=/run/user/%d", uid);
+	rc |= juno_spec_set_option(spec, "env", buf);
+	if (home) {
+		snprintf(buf, sizeof buf, "HOME=%s", home);
+		rc |= juno_spec_set_option(spec, "env", buf);
+	}
+	for (int i = 0; i < 3; i++) {
+		static const char *const dev[] = { "/dev/nexus", "/dev/nexus_area", "/dev/nexus_node_monitor" };
+
+		if (!access(dev[i], F_OK))
+			rc |= juno_spec_set_option(spec, "landlock-rw", dev[i]);
+	}
+	return rc ? -EINVAL : 0;
+}
+
 /* Presets come first, everything else overrides them. */
 static int apply_presets(int argc, char **argv, juno_spec *spec)
 {
@@ -288,6 +322,12 @@ static int parse_run_options(int argc, char **argv, juno_spec *spec, struct run_
 		if (!strcmp(arg, "--isolate")) {
 			if (juno_spec_set_option(spec, "isolate", "yes"))
 				return fail("isolate", -EINVAL);
+			continue;
+		}
+		if (!strcmp(arg, "--legacy")) {
+			rc = apply_legacy(spec);
+			if (rc)
+				return fail("legacy", rc);
 			continue;
 		}
 		if (!strcmp(arg, "--compat32")) {
