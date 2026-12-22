@@ -104,6 +104,7 @@ struct juno_cell {
 	juno_spec *spec;		/* private copy, used by exec */
 	char *name;			/* remote cell handle: control socket owner */
 	pid_t pastapid, proxypid;			/* pasta attached to a nat cell */
+	char mntid[40];			/* mount namespace of the cell, to find exec'd processes of a host-pid cell */
 	bool exec_user_set;
 	int exec_uid, exec_gid;
 };

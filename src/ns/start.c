@@ -1,6 +1,7 @@
 /* Copyright 2026, Dario Casalinuovo.
  * SPDX-License-Identifier: LGPL-2.1-or-later */
 #include "ns.h"
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/capability.h>
@@ -517,6 +518,43 @@ static void run_cloned_child(struct ns_ctx *ctx, struct start_fds *fds, int *lis
 	_exit(127);
 }
 
+/* A cell that shares the host's pid namespace has no pid namespace to take
+ * its exec'd processes down with it; they are found by the mount namespace
+ * they joined and killed when the cell goes. */
+static void ns_mnt_id(pid_t pid, char *out, size_t len)
+{
+	char path[64];
+	ssize_t n;
+
+	out[0] = 0;
+	snprintf(path, sizeof path, "/proc/%d/ns/mnt", (int)pid);
+	n = readlink(path, out, len - 1);
+	if (n > 0)
+		out[n] = 0;
+	else
+		out[0] = 0;
+}
+
+static void ns_kill_members(const char *id)
+{
+	DIR *proc;
+	struct dirent *de;
+
+	if (!id[0] || !(proc = opendir("/proc")))
+		return;
+	while ((de = readdir(proc))) {
+		char other[64];
+		pid_t pid = (pid_t)atoi(de->d_name);
+
+		if (pid <= 1 || pid == getpid())
+			continue;
+		ns_mnt_id(pid, other, sizeof other);
+		if (!strcmp(other, id))
+			kill(pid, SIGKILL);
+	}
+	closedir(proc);
+}
+
 /* Map ids, set up limits, networking and the proxy; returns the sync byte to release the child. */
 static int configure_cell(const juno_spec *spec, juno_cell *cell, pid_t pid, int pidfd, int shared, char *sync)
 {
@@ -765,6 +803,8 @@ static int ns_start(const juno_spec *spec, juno_cell *cell)
 	if (rc)
 		goto abort;
 
+	if (spec->compat_pids && !shared)
+		ns_mnt_id(pid, cell->mntid, sizeof cell->mntid);
 	if (shared) {
 		int init_pid = 0;
 
@@ -930,6 +970,7 @@ static void ns_release(juno_cell *cell)
 		ns_kill(cell, SIGKILL);
 		ns_wait(cell, NULL, -1);
 	}
+	ns_kill_members(cell->mntid);
 	if (cell->fwdpid > 0) {
 		kill(cell->fwdpid, SIGKILL);
 		waitpid(cell->fwdpid, NULL, 0);
