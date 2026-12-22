@@ -61,6 +61,13 @@ static void enter(juno_cell *cell, struct ns_ctx *ctx, int root_fd, int pty_sock
 
 	if (spec->net != JUNO_NET_HOST)
 		flags |= CLONE_NEWNET;
+	/* namespaces the cell shares with the host are not the cell's to join */
+	if (spec->compat_pids)
+		flags &= ~CLONE_NEWPID;
+	if (spec->host_ipc)
+		flags &= ~CLONE_NEWIPC;
+	if (spec->host_uts)
+		flags &= ~CLONE_NEWUTS;
 
 	if (cell->cgprocs) {
 		int fd = open(cell->cgprocs, O_WRONLY | O_CLOEXEC);
