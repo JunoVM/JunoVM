@@ -14,7 +14,7 @@ size_t ns_vfmt(char *buf, size_t size, const char *fmt, va_list ap)
 	if (!size)
 		return 0;
 
-#define PUT(ch) do { if (len + 1 < size) buf[len] = (ch); len++; } while (0)
+#define PUT(ch) do { char put_ = (ch); if (len + 1 < size) buf[len] = put_; len++; } while (0)
 	for (; *fmt; fmt++) {
 		if (*fmt != '%') {
 			PUT(*fmt);

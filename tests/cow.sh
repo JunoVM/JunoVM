@@ -48,4 +48,17 @@ printf 'bind-cow = %s:/c:%s\nargv = sh -c "echo s > /c/viaspec"\n' "$SRC" "$T/su
 J --spec "$T/spec" >/dev/null 2>&1; [ -e "$T/sup/viaspec" ] && [ "$(snap)" = "$before" ]; r=$?
 chk cow-spec-key "the spec file key bind-cow works"
 J --bind-cow "relative:/c" -- true >/dev/null 2>&1; r=$((!$?)); chk cow-bad-arg "a relative source is refused"
+
+# a layer list past one page of mount data (about 70 long paths) goes through the mount API
+LL=
+for i in $(seq 1 150); do
+	d=$T/layers/layer-with-a-rather-long-directory-name-to-fill-the-option-page-$i
+	mkdir -p "$d"; echo "$i" > "$d/f$i"; chmod -R a+rX "$d"
+	LL="$LL${LL:+:}$d"
+done
+o=$(named ml --overlay "/ml:$LL" -- sh -c 'ls /ml | wc -l; cat /ml/f1 /ml/f150' 2>&1)
+[ "$o" = "$(printf '150\n1\n150')" ]; r=$?
+chk cow-many-layers "an overlay of 150 layers (list longer than 4 KB) mounts and shows every layer ($(echo "$o" | head -c 200))"
+"$JUNO" rm -f ml >/dev/null 2>&1
+
 summary cow.sh

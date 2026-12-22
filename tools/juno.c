@@ -354,14 +354,28 @@ static int copy_skel(const char *src, const char *dst)
 static int legacy_layers(juno_spec *spec, const char *file)
 {
 	struct stat st;
-	char line[PATH_MAX], lowers[4096] = "", data[4096] = "", opt[4096 + 32];
+	char line[PATH_MAX], *lowers = NULL, *data = NULL, *opt = NULL;
 	FILE *fp = fopen(file, "r");
-	size_t len = 0, dlen = 0;
+	size_t len = 0, dlen = 0, cap = 0;
 	int rc;
 
 	if (!fp) {
 		fprintf(stderr, "juno: %s: %s\n", file, strerror(errno));
 		return -errno;
+	}
+	/* the lists grow with the file: they are not limited to one mount option page */
+	fseek(fp, 0, SEEK_END);
+	cap = (size_t)ftell(fp) * 2 + PATH_MAX + 64;
+	rewind(fp);
+	lowers = calloc(1, cap);
+	data = calloc(1, cap);
+	opt = calloc(1, cap);
+	if (!lowers || !data || !opt) {
+		fclose(fp);
+		free(lowers);
+		free(data);
+		free(opt);
+		return -ENOMEM;
 	}
 	while (fgets(line, sizeof line, fp)) {
 		size_t n = strcspn(line, "\n");
@@ -369,27 +383,34 @@ static int legacy_layers(juno_spec *spec, const char *file)
 		line[n] = 0;
 		if (!n || line[0] == '#')
 			continue;
-		if (line[0] != '/' || len + n + 2 >= sizeof lowers) {
-			fclose(fp);
-			return -EINVAL;
+		if (line[0] != '/') {
+			rc = -EINVAL;
+			goto out;
 		}
-		len += snprintf(lowers + len, sizeof lowers - len, "%s%s", len ? ":" : "", line);
+		len += snprintf(lowers + len, cap - len, "%s%s", len ? ":" : "", line);
 		/* legacy apps look for their data under the native data directory too */
-		snprintf(opt, sizeof opt, "%s/data", line);
-		if (!stat(opt, &st) && S_ISDIR(st.st_mode) && dlen + n + 8 < sizeof data)
-			dlen += snprintf(data + dlen, sizeof data - dlen, "%s%s/data", dlen ? ":" : "", line);
+		snprintf(opt, cap, "%s/data", line);
+		if (!stat(opt, &st) && S_ISDIR(st.st_mode))
+			dlen += snprintf(data + dlen, cap - dlen, "%s%s/data", dlen ? ":" : "", line);
 	}
-	fclose(fp);
-	if (!len)
-		return -EINVAL;
+	if (!len) {
+		rc = -EINVAL;
+		goto out;
+	}
 	rc = juno_spec_set_option(spec, "tmpfs", "/boot");
-	snprintf(opt, sizeof opt, "/boot/system:%s", lowers);
+	snprintf(opt, cap, "/boot/system:%s", lowers);
 	rc |= juno_spec_set_option(spec, "overlay", opt);
 	if (!rc && dlen) {
-		snprintf(opt, sizeof opt, "/system/data:%s:/system/data", data);
+		snprintf(opt, cap, "/system/data:%s:/system/data", data);
 		rc |= juno_spec_set_option(spec, "overlay", opt);
 	}
-	return rc ? -EINVAL : 0;
+	rc = rc ? -EINVAL : 0;
+out:
+	fclose(fp);
+	free(lowers);
+	free(data);
+	free(opt);
+	return rc;
 }
 
 /* --legacy-home DIR[:SKEL]: /boot/home is DIR (made from SKEL when missing). */

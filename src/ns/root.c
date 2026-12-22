@@ -6,6 +6,7 @@
 #include <linux/mount.h>
 #include <net/if.h>
 #include <sched.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mount.h>
@@ -41,6 +42,31 @@
 #endif
 #ifndef SYS_move_mount
 #define SYS_move_mount 429
+#endif
+
+#ifndef SYS_fsopen
+#define SYS_fsopen 430
+#endif
+#ifndef SYS_fsconfig
+#define SYS_fsconfig 431
+#endif
+#ifndef SYS_fsmount
+#define SYS_fsmount 432
+#endif
+#ifndef FSCONFIG_SET_FLAG
+#define FSCONFIG_SET_FLAG 0
+#define FSCONFIG_SET_STRING 1
+#define FSCONFIG_CMD_CREATE 6
+#endif
+#ifndef FSMOUNT_CLOEXEC
+#define FSMOUNT_CLOEXEC 1
+#endif
+#ifndef MOUNT_ATTR_NOSUID
+#define MOUNT_ATTR_NOSUID 0x2
+#define MOUNT_ATTR_NODEV 0x4
+#endif
+#ifndef MOVE_MOUNT_F_EMPTY_PATH
+#define MOVE_MOUNT_F_EMPTY_PATH 0x4
 #endif
 
 #define NAME_MAX_COMPONENT 256
@@ -317,6 +343,70 @@ static int pin_open(struct ns_ctx *ctx, const char *path)
 	return fd;
 }
 
+/* The kernel takes mount data of one page at most, which caps a layer list at about 70 layers.  The
+ * mount API takes the layers one by one (lowerdir+, first layer on top), with no such limit.  The
+ * result is moved to dfd/path (an empty path names dfd itself). */
+static int overlay_fs_mount(const char *const *lowers, int nlowers, const char *upper, const char *work,
+			    int userxattr, int dfd, const char *path, unsigned int flags)
+{
+	int fs = (int)syscall(SYS_fsopen, "overlay", FSMOUNT_CLOEXEC), mfd, rc = -1, saved;
+
+	if (fs < 0)
+		return -1;
+	for (int i = 0; i < nlowers; i++)
+		if (syscall(SYS_fsconfig, fs, FSCONFIG_SET_STRING, "lowerdir+", lowers[i], 0) < 0)
+			goto out;
+	if (syscall(SYS_fsconfig, fs, FSCONFIG_SET_STRING, "upperdir", upper, 0) < 0 ||
+	    syscall(SYS_fsconfig, fs, FSCONFIG_SET_STRING, "workdir", work, 0) < 0)
+		goto out;
+	if (userxattr && syscall(SYS_fsconfig, fs, FSCONFIG_SET_FLAG, "userxattr", NULL, 0) < 0)
+		goto out;
+	if (syscall(SYS_fsconfig, fs, FSCONFIG_CMD_CREATE, NULL, NULL, 0) < 0)
+		goto out;
+	mfd = (int)syscall(SYS_fsmount, fs, FSMOUNT_CLOEXEC, MOUNT_ATTR_NODEV | MOUNT_ATTR_NOSUID);
+	if (mfd < 0)
+		goto out;
+	rc = (int)syscall(SYS_move_mount, mfd, "", dfd, path, MOVE_MOUNT_F_EMPTY_PATH | flags);
+	saved = errno;
+	close(mfd);
+	errno = saved;
+out:
+	saved = errno;
+	close(fs);
+	errno = saved;
+	return rc;
+}
+
+/* the same, with the colon separated list the option strings use */
+static int overlay_fs_mount_list(const char *lower, const char *upper, const char *work, int dfd,
+				 const char *path, unsigned int flags)
+{
+	char *copy = strdup(lower);
+	const char **v = NULL;
+	int n = 0, rc = -1, saved;
+
+	if (copy) {
+		for (const char *p = lower; p; p = strchr(p, ':') ? strchr(p, ':') + 1 : NULL)
+			n++;
+		v = calloc(n + 1, sizeof *v);
+	}
+	if (v) {
+		char *save = NULL;
+
+		n = 0;
+		for (char *t = strtok_r(copy, ":", &save); t; t = strtok_r(NULL, ":", &save))
+			v[n++] = t;
+		rc = overlay_fs_mount(v, n, upper, work, 0, dfd, path, flags);
+		if (rc < 0)
+			rc = overlay_fs_mount(v, n, upper, work, 1, dfd, path, flags);
+	}
+	saved = errno;
+	free(v);
+	free(copy);
+	errno = saved;
+	return rc;
+}
+
 static void overlay_root(struct ns_ctx *ctx)
 {
 	const juno_spec *spec = ctx->spec;
@@ -331,7 +421,8 @@ static void overlay_root(struct ns_ctx *ctx)
 	len = ns_fmt(opts, sizeof opts, "lowerdir=");
 	for (int i = 0; i < spec->nlayers; i++) {
 		check_overlay_path(ctx, spec->layers[i], "layer");
-		len += ns_fmt(opts + len, sizeof opts - len, "%s%s", i ? ":" : "", spec->layers[i]);
+		if (len < sizeof opts)	/* ns_fmt returns the length it needed, which can pass the buffer */
+			len += ns_fmt(opts + len, sizeof opts - len, "%s%s", i ? ":" : "", spec->layers[i]);
 	}
 	if (ctx->pin_root) {
 		pin = pin_open(ctx, ctx->pin_root);
@@ -341,14 +432,19 @@ static void overlay_root(struct ns_ctx *ctx)
 		errno = EINVAL;
 		STEP("overlay upper %s", spec->root_path);
 	}
-	len += ns_fmt(opts + len, sizeof opts - len, ",upperdir=%s,workdir=%s",
-		      pin >= 0 ? upper : spec->root_path, ctx->workdir);
+	if (len < sizeof opts)
+		len += ns_fmt(opts + len, sizeof opts - len, ",upperdir=%s,workdir=%s",
+			      pin >= 0 ? upper : spec->root_path, ctx->workdir);
 	if (len + 12 >= sizeof opts) {
-		errno = ENAMETOOLONG;
-		STEP("overlay options");
-	}
+		/* too long for one option string: configure the layers through the mount API */
+		const char *up = pin >= 0 ? upper : spec->root_path;
 
-	if (mount("overlay", ctx->stage, "overlay", MS_NODEV | MS_NOSUID, opts) < 0) {
+		if (overlay_fs_mount((const char *const *)spec->layers, spec->nlayers, up, ctx->workdir, 0,
+				     AT_FDCWD, ctx->stage, 0) < 0 &&
+		    overlay_fs_mount((const char *const *)spec->layers, spec->nlayers, up, ctx->workdir, 1,
+				     AT_FDCWD, ctx->stage, 0) < 0)
+			STEP("mount overlay with %d layers (upper %s)", spec->nlayers, spec->root_path);
+	} else if (mount("overlay", ctx->stage, "overlay", MS_NODEV | MS_NOSUID, opts) < 0) {
 		/* unprivileged overlay needs user xattrs on some kernels */
 		strcpy(opts + len, ",userxattr");
 		if (mount("overlay", ctx->stage, "overlay", MS_NODEV | MS_NOSUID, opts) < 0)
@@ -427,8 +523,18 @@ static void mount_cow(struct ns_ctx *ctx, int root_fd, const struct juno_mount *
 	len = ns_fmt(opts, 4096, "lowerdir=%s,upperdir=%s,workdir=%s", pinned ? lower : mnt->lower,
 		     pinned ? upper : mnt->src, work);
 	if (len + 12 >= 4096) {
-		errno = ENAMETOOLONG;
-		STEP("bind-cow options for %s", mnt->dst);
+		/* too long for one option string: configure the layers through the mount API */
+		int dfd = ns_open_in(root_fd, mnt->dst, 0);
+
+		if (dfd < 0 || pinned) {
+			errno = dfd < 0 ? errno : ENAMETOOLONG;
+			STEP("bind-cow options for %s", mnt->dst);
+		}
+		rc = overlay_fs_mount_list(mnt->lower, mnt->src, work, dfd, "", MOVE_MOUNT_T_EMPTY_PATH);
+		close(dfd);
+		if (rc < 0)
+			STEP("mount bind-cow %s -> %s", "layers", mnt->dst);
+		return;
 	}
 	rc = ns_mount_at(root_fd, "overlay", mnt->dst, "overlay", MS_NODEV | MS_NOSUID, opts, 0, 0);
 	if (rc < 0) {	/* unprivileged overlay needs user xattrs on some kernels */
