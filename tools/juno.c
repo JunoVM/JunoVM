@@ -269,6 +269,18 @@ static int apply_legacy(juno_spec *spec)
 		snprintf(buf, sizeof buf, "HOME=%s", home);
 		rc |= juno_spec_set_option(spec, "env", buf);
 	}
+	/* Reads and exec anywhere; writes only to home, /tmp, the runtime dir and the devices. */
+	rc |= juno_spec_set_option(spec, "landlock-ro", "/");
+	if (home)
+		rc |= juno_spec_set_option(spec, "landlock-rw", home);
+	snprintf(buf, sizeof buf, "/run/user/%d", uid);
+	rc |= juno_spec_set_option(spec, "landlock-rw", buf);
+	for (int i = 0; i < 5; i++) {
+		static const char *const opt[] = { "/tmp", "/dev/shm", "/dev/null", "/dev/zero", "/dev/urandom" };
+
+		if (!access(opt[i], F_OK))
+			rc |= juno_spec_set_option(spec, "landlock-rw", opt[i]);
+	}
 	for (int i = 0; i < 3; i++) {
 		static const char *const dev[] = { "/dev/nexus", "/dev/nexus_area", "/dev/nexus_node_monitor" };
 
