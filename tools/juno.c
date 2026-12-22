@@ -353,9 +353,10 @@ static int copy_skel(const char *src, const char *dst)
  * the cell gets its own /boot. */
 static int legacy_layers(juno_spec *spec, const char *file)
 {
-	char line[PATH_MAX], lowers[4096] = "", opt[4096 + 32];
+	struct stat st;
+	char line[PATH_MAX], lowers[4096] = "", data[4096] = "", opt[4096 + 32];
 	FILE *fp = fopen(file, "r");
-	size_t len = 0;
+	size_t len = 0, dlen = 0;
 	int rc;
 
 	if (!fp) {
@@ -373,6 +374,10 @@ static int legacy_layers(juno_spec *spec, const char *file)
 			return -EINVAL;
 		}
 		len += snprintf(lowers + len, sizeof lowers - len, "%s%s", len ? ":" : "", line);
+		/* legacy apps look for their data under the native data directory too */
+		snprintf(opt, sizeof opt, "%s/data", line);
+		if (!stat(opt, &st) && S_ISDIR(st.st_mode) && dlen + n + 8 < sizeof data)
+			dlen += snprintf(data + dlen, sizeof data - dlen, "%s%s/data", dlen ? ":" : "", line);
 	}
 	fclose(fp);
 	if (!len)
@@ -380,6 +385,10 @@ static int legacy_layers(juno_spec *spec, const char *file)
 	rc = juno_spec_set_option(spec, "tmpfs", "/boot");
 	snprintf(opt, sizeof opt, "/boot/system:%s", lowers);
 	rc |= juno_spec_set_option(spec, "overlay", opt);
+	if (!rc && dlen) {
+		snprintf(opt, sizeof opt, "/system/data:%s:/system/data", data);
+		rc |= juno_spec_set_option(spec, "overlay", opt);
+	}
 	return rc ? -EINVAL : 0;
 }
 
