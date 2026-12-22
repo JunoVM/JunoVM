@@ -76,6 +76,7 @@ Which keys each backend accepts. `refused` stops a start with an error naming th
 | `bind-ro` | yes | yes | as `bind`, read-only |
 | `bind-cow` | yes | refused | ns-only |
 | `mount` | yes | refused | ns-only (chroot options) |
+| `overlay` | yes | refused | ns-only; `DST:LOWER[:LOWER...]` mounts an overlay of several lower layers |
 | `userspec` | yes | refused | ns-only (chroot options) |
 | `groups` | yes | refused | ns-only (chroot options) |
 | `host-ns` | yes | refused | `ipc` and `uts` are ns-only; `pid` and `net` follow `compat-pids` and `net = host` |
