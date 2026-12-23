@@ -354,9 +354,9 @@ static int copy_skel(const char *src, const char *dst)
 static int legacy_layers(juno_spec *spec, const char *file)
 {
 	struct stat st;
-	char line[PATH_MAX], *lowers = NULL, *data = NULL, *opt = NULL;
+	char line[PATH_MAX], *lowers = NULL, *data = NULL, *apps = NULL, *opt = NULL;
 	FILE *fp = fopen(file, "r");
-	size_t len = 0, dlen = 0, cap = 0;
+	size_t len = 0, dlen = 0, alen = 0, cap = 0;
 	int rc;
 
 	if (!fp) {
@@ -369,11 +369,13 @@ static int legacy_layers(juno_spec *spec, const char *file)
 	rewind(fp);
 	lowers = calloc(1, cap);
 	data = calloc(1, cap);
+	apps = calloc(1, cap);
 	opt = calloc(1, cap);
-	if (!lowers || !data || !opt) {
+	if (!lowers || !data || !apps || !opt) {
 		fclose(fp);
 		free(lowers);
 		free(data);
+		free(apps);
 		free(opt);
 		return -ENOMEM;
 	}
@@ -392,6 +394,10 @@ static int legacy_layers(juno_spec *spec, const char *file)
 		snprintf(opt, cap, "%s/data", line);
 		if (!stat(opt, &st) && S_ISDIR(st.st_mode))
 			dlen += snprintf(data + dlen, cap - dlen, "%s%s/data", dlen ? ":" : "", line);
+		/* and the apps directory: bundles name /system/apps/NAME */
+		snprintf(opt, cap, "%s/apps", line);
+		if (!stat(opt, &st) && S_ISDIR(st.st_mode))
+			alen += snprintf(apps + alen, cap - alen, "%s%s/apps", alen ? ":" : "", line);
 	}
 	if (!len) {
 		rc = -EINVAL;
@@ -404,19 +410,25 @@ static int legacy_layers(juno_spec *spec, const char *file)
 		snprintf(opt, cap, "/system/data:%s:/system/data", data);
 		rc |= juno_spec_set_option(spec, "overlay", opt);
 	}
+	if (!rc && alen) {
+		snprintf(opt, cap, "/system/apps:%s:/system/apps", apps);
+		rc |= juno_spec_set_option(spec, "overlay", opt);
+	}
 	rc = rc ? -EINVAL : 0;
 out:
 	fclose(fp);
 	free(lowers);
 	free(data);
+	free(apps);
 	free(opt);
 	return rc;
 }
 
-/* --legacy-home DIR[:SKEL]: /boot/home is DIR (made from SKEL when missing). */
+/* --legacy-home DIR[:SKEL]: /boot/home is DIR (made from SKEL when missing); DIR/var is
+ * /boot/system/var, which the base layer provides as an empty directory. */
 static int legacy_home(juno_spec *spec, const char *value)
 {
-	char dir[PATH_MAX], opt[PATH_MAX + 16];
+	char dir[PATH_MAX], opt[PATH_MAX + 32];
 	const char *skel = strchr(value, ':');
 	struct stat st;
 	int rc = 0;
@@ -439,6 +451,24 @@ static int legacy_home(juno_spec *spec, const char *value)
 	snprintf(opt, sizeof opt, "%s:/boot/home", dir);
 	rc = juno_spec_set_option(spec, "bind", opt);
 	rc |= juno_spec_set_option(spec, "landlock-rw", dir);
+	/* /boot/system is read-only; its var (logs, caches) is per user, kept beside the home */
+	snprintf(opt, sizeof opt, "%s/var", dir);
+	if (stat(opt, &st) < 0)
+		mkdir(opt, 0755);
+	snprintf(opt, sizeof opt, "%s/var/log", dir);
+	if (stat(opt, &st) < 0)
+		mkdir(opt, 0755);
+	snprintf(opt, sizeof opt, "%s/var:/boot/system/var", dir);
+	rc |= juno_spec_set_option(spec, "bind", opt);
+	/* a bind mount is walked from its own root: the rule on DIR does not reach it */
+	snprintf(opt, sizeof opt, "%s/var", dir);
+	rc |= juno_spec_set_option(spec, "landlock-rw", opt);
+	/* the native find_directory answers /system/var/log (= /var/log) for the system log
+	 * directory: the same per-user log directory is bound there */
+	snprintf(opt, sizeof opt, "%s/var/log:/var/log", dir);
+	rc |= juno_spec_set_option(spec, "bind", opt);
+	snprintf(opt, sizeof opt, "%s/var/log", dir);
+	rc |= juno_spec_set_option(spec, "landlock-rw", opt);
 	rc |= juno_spec_set_option(spec, "env", "HOME=/boot/home");
 	return rc ? -EINVAL : 0;
 }
