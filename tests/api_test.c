@@ -250,13 +250,27 @@ static void t_pass_fd(void)
 {
 	/* extra is a caller fd that is not passed; the pipes land on numbers that
 	 * collide with the requested cell fd (7) to exercise the remapping */
-	int extra = fcntl(open("/etc/hostname", O_RDONLY), F_DUPFD, 40);
+	int hfd = open("/etc/hostname", O_RDONLY);
+	int extra = hfd < 0 ? -1 : fcntl(hfd, F_DUPFD, 300);
 	int pa[2], pb[2];
 	char out[512], got[64] = "";
 	int started;
 	if (extra < 0 || pipe(pa) < 0 || pipe(pb) < 0) {
 		FAIL("api-pass-fd", "setup: %s", strerror(errno));
 		return;
+	}
+	close(hfd);
+	/* read ends live above any fd the cell can legitimately hold, so the
+	 * absence check cannot match inherited or remapped low numbers */
+	for (int i = 0; i < 2; i++) {
+		int *rd = i ? &pb[0] : &pa[0];
+		int hi = fcntl(*rd, F_DUPFD, 320 + i);
+		if (hi < 0) {
+			FAIL("api-pass-fd", "setup: %s", strerror(errno));
+			return;
+		}
+		close(*rd);
+		*rd = hi;
 	}
 	char *av[] = { "sh", "-c", "echo viafd >&7; ls /proc/self/fd | tr '\\n' ' '", NULL };
 	juno_spec *s = make_spec(av);

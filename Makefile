@@ -111,7 +111,7 @@ JUNO_TEST_LOCK ?= /tmp/juno-suite.lock
 test-go: all
 	@if ! command -v go >/dev/null 2>&1; then echo "SKIP go-tests - no go toolchain on this host"; exit 0; fi; \
 	d=$$(mktemp -d "$${JUNO_TEST_TMP:-/tmp}/juno-go.XXXXXX"); \
-	(cd go && GOTOOLCHAIN=local JUNO_BIN=$(JUNO_BIN) TMPDIR=$$d go test -count=1 -v ./... >$$d/out 2>&1); rc=$$?; \
+	(cd go && GOWORK=off GOTOOLCHAIN=local JUNO_BIN=$(JUNO_BIN) TMPDIR=$$d go test -count=1 -v ./... >$$d/out 2>&1); rc=$$?; \
 	sed -n 's/^--- PASS: \([A-Za-z0-9_]*\).*/PASS go-\1 - go test/p; s/^--- SKIP: \([A-Za-z0-9_]*\).*/SKIP go-\1 - go test/p; s/^--- FAIL: \([A-Za-z0-9_]*\).*/FAIL go-\1 - go test/p' $$d/out; \
 	if [ $$rc -ne 0 ]; then grep -v '^=== ' $$d/out | head -40; fi; \
 	$(CURDIR)/build/juno rmtree "$$d"; exit $$rc
@@ -226,6 +226,7 @@ test-asan: build/juno-init build-asan/juno build-asan/api_test build-asan/json_f
 	JUNO=$(CURDIR)/build-asan/juno bash tests/secrets.sh || rc=1; \
 	JUNO=$(CURDIR)/build-asan/juno bash tests/snapshot.sh || rc=1; \
 	JUNO=$(CURDIR)/build-asan/juno bash tests/cow.sh || rc=1; \
+	JUNO=$(CURDIR)/build-asan/juno bash tests/sh.sh || rc=1; \
 	JUNO=$(CURDIR)/build-asan/juno bash tests/delegate.sh || rc=1; \
 	JUNO=$(CURDIR)/build-asan/juno bash tests/disk.sh || rc=1; \
 	JUNO=$(CURDIR)/build-asan/juno bash tests/qemu_dryrun.sh || rc=1; \
