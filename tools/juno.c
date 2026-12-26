@@ -1638,9 +1638,8 @@ static int sh_usage(void)
 	return EXIT_USAGE;
 }
 
-static int cmd_sh(int argc, char **argv)
+static int cmd_sh_run(int argc, char **argv, struct sh_opts *opts)
 {
-	struct sh_opts opts = { 0 };
 	struct run_args args = { .tty = 1 };
 	juno_spec *spec = NULL;
 	const char *home, *shell_name;
@@ -1656,27 +1655,27 @@ static int cmd_sh(int argc, char **argv)
 		char *value = NULL;
 
 		if (!strcmp(a, "--login") || !strcmp(a, "-l")) {
-			opts.login = 1;
+			opts->login = 1;
 			continue;
 		}
 		if (!strcmp(a, "--clean-env")) {
-			opts.clean_env = 1;
+			opts->clean_env = 1;
 			continue;
 		}
 		if (!strcmp(a, "-c")) {
 			if (end + 1 >= argc || !strcmp(argv[end + 1], "--"))
 				return sh_usage();
-			opts.cmd = argv[++end];
+			opts->cmd = argv[++end];
 			continue;
 		}
 		if (!strcmp(a, "--as-root") || !strcmp(a, "--overlay") || !strcmp(a, "--compat")) {
 			if (!strcmp(a, "--as-root"))
-				opts.as_root = 1;
+				opts->as_root = 1;
 			else if (!strcmp(a, "--overlay"))
-				opts.overlay = 1;
+				opts->overlay = 1;
 			else
-				opts.compat = 1;
-			opts.chroot = 1;
+				opts->compat = 1;
+			opts->chroot = 1;
 			continue;
 		}
 		if (!strncmp(a, "--chroot", 8) && (!a[8] || a[8] == '='))
@@ -1699,12 +1698,12 @@ static int cmd_sh(int argc, char **argv)
 			fprintf(stderr, "juno: sh does not take %s\n", a);
 			return sh_usage();
 		} else if (!strcmp(a, "--dry-run")) {
-			opts.dry_run = 1;
+			opts->dry_run = 1;
 			continue;
 		} else {
 			/* --net, --seccomp, --tmpfs, --spec, --preset and friends stay for parse_run_options */
 			if (!strcmp(a, "--nesting"))
-				opts.nesting = 1;
+				opts->nesting = 1;
 			rest[nrest++] = argv[end];
 			continue;
 		}
@@ -1723,85 +1722,86 @@ static int cmd_sh(int argc, char **argv)
 				free(abs);
 				return fail("sh: --chroot", saved ? -saved : -ENOTDIR);
 			}
-			free(opts.root);
-			opts.root = abs;
-			opts.chroot = 1;
+			free(opts->root);
+			opts->root = abs;
+			opts->chroot = 1;
 		} else if (!strncmp(a, "--hide", 6)) {	/* --hide */
 			char *abs = sh_abs_path(value);
-			int bad = !abs || sh_add_path(opts.hide, &opts.nhide, abs);
+			int bad = !abs || sh_add_path(opts->hide, &opts->nhide, abs);
 
 			free(abs);
 			if (bad)
 				return fail("sh: --hide", bad < 0 ? -ENOMEM : -EINVAL);
 		} else if (!strncmp(a, "--rw", 4)) {	/* --rw */
 			char *abs = sh_abs_path(value);
-			int bad = !abs || sh_add_path(opts.rw, &opts.nrw, abs);
+			int bad = !abs || sh_add_path(opts->rw, &opts->nrw, abs);
 
 			free(abs);
 			if (bad)
 				return fail("sh: --rw", bad < 0 ? -ENOMEM : -EINVAL);
 		} else if (!strncmp(a, "--ro", 4)) {	/* --ro */
 			char *abs = sh_abs_path(value);
-			int bad = !abs || sh_add_path(opts.ro, &opts.nro, abs);
+			int bad = !abs || sh_add_path(opts->ro, &opts->nro, abs);
 
 			free(abs);
 			if (bad)
 				return fail("sh: --ro", bad < 0 ? -ENOMEM : -EINVAL);
 		} else if (!strncmp(a, "--cow-keep", 10)) {	/* --cow-keep */
-			free(opts.cow_keep);
-			opts.cow_keep = sh_abs_path(value);
-			if (!opts.cow_keep)
+			free(opts->cow_keep);
+			opts->cow_keep = sh_abs_path(value);
+			if (!opts->cow_keep)
 				return fail("sh: --cow-keep", -EINVAL);
 		} else if (!strncmp(a, "--cow", 5)) {	/* --cow PATH[:UPPER] */
 			char *colon = strchr(value, ':');
 
-			free(opts.cow);
-			opts.cow = colon ? strndup(value, colon - value) : sh_abs_path(value);
-			if (!opts.cow)
+			free(opts->cow);
+			opts->cow = colon ? strndup(value, colon - value) : sh_abs_path(value);
+			if (!opts->cow)
 				return fail("sh: --cow", -ENOMEM);
-			opts.cow_upper = colon ? strdup(colon + 1) : NULL;
+			free(opts->cow_upper);
+			opts->cow_upper = colon ? strdup(colon + 1) : NULL;
 		} else {	/* --allow WHAT */
 			if (strcmp(value, "ssh-agent") && strcmp(value, "dbus") && strcmp(value, "display"))
 				return sh_usage();
-			if (opts.nallow >= 4)
+			if (opts->nallow >= 4)
 				return fail("sh: --allow", -ENOSPC);
-			for (int k = 0; k < opts.nallow; k++) {
-				if (!strcmp(opts.allow[k], value))
+			for (int k = 0; k < opts->nallow; k++) {
+				if (!strcmp(opts->allow[k], value))
 					goto allowed;
 			}
 			warn_allow(value);
-			opts.allow[opts.nallow++] = strdup(value);
+			opts->allow[opts->nallow++] = strdup(value);
 		}
 allowed:
 		;
 	}
 	command_index = end;	/* where "--" sits (or argc) */
 
-	if (opts.chroot && !opts.root)
+	if (opts->chroot && !opts->root)
 		return sh_usage();
-	if (!opts.chroot && (opts.as_root || opts.overlay || opts.compat)) {
+	if (!opts->chroot && (opts->as_root || opts->overlay || opts->compat)) {
 		fprintf(stderr, "juno: %s needs --chroot DIR\n",
-			opts.as_root ? "--as-root" : opts.overlay ? "--overlay" : "--compat");
+			opts->as_root ? "--as-root" : opts->overlay ? "--overlay" : "--compat");
 		return sh_usage();
 	}
-	if (opts.chroot) {
-		if (opts.cow || opts.nallow || opts.nrw || opts.nro || opts.nhide || opts.login || opts.clean_env) {
+	if (opts->chroot) {
+		if (opts->cow || opts->nallow || opts->nrw || opts->nro || opts->nhide || opts->login || opts->clean_env) {
 			fputs("juno: --chroot takes no --cow, --allow, --ro, --rw, --hide, --login or --clean-env: "
 			      "the rootfs is the whole world\n", stderr);
 			return sh_usage();
 		}
-		if (opts.overlay && opts.as_root) {
+		if (opts->overlay && opts->as_root) {
 			fputs("juno: --overlay keeps the rootfs untouched, so it does not combine with --as-root\n",
 			      stderr);
 			return sh_usage();
 		}
 	}
 
-	rc = sh_read_conf(&opts);
+	rc = sh_read_conf(opts);
 	if (rc)
 		return EXIT_FAILED;
 	home = sh_home();
-	if (!home && !opts.chroot) {
+	if (!home && !opts->chroot) {
 		fputs("juno: sh: cannot determine the home directory\n", stderr);
 		return EXIT_FAILED;
 	}
@@ -1835,7 +1835,7 @@ allowed:
 			command_index = end;
 	}
 
-	rc = sh_build_spec(spec, &opts, home ? home : "/", shell, upper, sizeof upper, cow_parent, sizeof cow_parent,
+	rc = sh_build_spec(spec, opts, home ? home : "/", shell, upper, sizeof upper, cow_parent, sizeof cow_parent,
 		rest);
 	if (rc)
 		return rc;
@@ -1844,13 +1844,13 @@ allowed:
 		rc = juno_spec_set_argv(spec, argv + command_index + 1);
 		if (rc)
 			return fail("argv", rc);
-	} else if (opts.cmd) {
-		char *shell_argv[4] = { shell, "-c", (char *)opts.cmd, NULL };
+	} else if (opts->cmd) {
+		char *shell_argv[4] = { shell, "-c", (char *)opts->cmd, NULL };
 
 		rc = juno_spec_set_argv(spec, shell_argv);
 		if (rc)
 			return fail("argv", rc);
-	} else if (opts.chroot) {
+	} else if (opts->chroot) {
 		char *shell_argv[2];
 		int n = 0;
 
@@ -1864,7 +1864,7 @@ allowed:
 		int n = 0;
 
 		shell_argv[n++] = shell;
-		if (opts.login)
+		if (opts->login)
 			shell_argv[n++] = "-l";
 		shell_argv[n++] = "-i";
 		shell_argv[n] = NULL;
@@ -1877,16 +1877,16 @@ allowed:
 	{
 		int tty = 1;
 
-		if (opts.chroot && !opts.overlay) {
+		if (opts->chroot && !opts->overlay) {
 			char devpath[4300];
 
-			if ((size_t)snprintf(devpath, sizeof devpath, "%s/dev", opts.root) < sizeof devpath)
-				tty = access(devpath, F_OK) == 0 || access(opts.root, W_OK) == 0;
+			if ((size_t)snprintf(devpath, sizeof devpath, "%s/dev", opts->root) < sizeof devpath)
+				tty = access(devpath, F_OK) == 0 || access(opts->root, W_OK) == 0;
 		}
 		juno_spec_set_tty(spec, tty);
 	}
 
-	if (opts.dry_run) {
+	if (opts->dry_run) {
 		/* ns has none; the qemu dry run prints the boot command lines instead (the sugar
 		 * keys that the qemu backend refuses are dropped for the print) */
 		juno_spec_clear_masks(spec);
@@ -1911,8 +1911,28 @@ allowed:
 	}
 
 	rc = run_foreground(spec, &args);	/* run_foreground frees the spec */
-	if (opts.cow)
-		rc = sh_cow_exit(&opts, upper, cow_parent, rc);
+	if (opts->cow)
+		rc = sh_cow_exit(opts, upper, cow_parent, rc);
+	return rc;
+}
+
+static int cmd_sh(int argc, char **argv)
+{
+	struct sh_opts opts = { 0 };
+	int rc = cmd_sh_run(argc, argv, &opts);
+
+	for (int i = 0; i < opts.nhide; i++)
+		free(opts.hide[i]);
+	for (int i = 0; i < opts.nro; i++)
+		free(opts.ro[i]);
+	for (int i = 0; i < opts.nrw; i++)
+		free(opts.rw[i]);
+	for (int i = 0; i < opts.nallow; i++)
+		free(opts.allow[i]);
+	free(opts.cow);
+	free(opts.cow_upper);
+	free(opts.cow_keep);
+	free(opts.root);
 	return rc;
 }
 
