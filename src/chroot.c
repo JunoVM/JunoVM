@@ -140,7 +140,7 @@ static int member_groups(const juno_spec *s, const char *name, int own, struct j
 
 int juno_resolve_runas(const juno_spec *s, struct juno_runas *r)
 {
-	char spec[sizeof s->userspec], *colon, *tok, *save = NULL;
+	char spec[sizeof s->userspec], *colon = NULL, *tok, *save = NULL;
 	char list[sizeof s->groups];
 	int rc;
 
