@@ -88,6 +88,8 @@ Options take their value as the next argument or as `--opt=value`. Later options
 | `--keep-cap CAP` | Keep a capability (name like `sys_admin`, or number). Repeatable. `sys_admin` prints a warning: it lets the cell remount `--bind-ro` mounts read-write. `net_admin` is refused with `net = nat`. | none kept |
 | `--landlock-ro PATH` / `--landlock-rw PATH` | Landlock rule (read-only / read-write below PATH). Once any rule exists everything else is denied. | none |
 | `--mount allow\|deny`, `--userspec USER[:GROUP]`, `--groups G1,G2`, `--host-ns pid\|net\|ipc\|uts`, `--proc fresh\|host\|none`, `--sys none\|host`, `--dev cell\|host\|none`, `--pristine-root yes\|no`, `--ctty new\|keep` | Chroot options for `dir:`/`overlay` roots, ns backend only (spec.md "Chroot options"). `--host-ns` is repeatable. | see spec.md |
+| `--ns child` | Run the payload in a fresh child nexus namespace (`/dev/nexus` must be in the cell, e.g. `--dev host`; combines with `--legacy`). ns backend only; quota, nesting depth and a missing device fail the start. | none |
+| `--ns-cap fd:N` | Keep launcher fd N open in the cell at N (`pass_fd(N, N)`, for `port_to_fd` caps). Repeatable, N >= 3, ns backend only. | none |
 | `--isolate` | Undo every `host-ns` (spec key `isolate = yes`). | off |
 | `--init tiny\|none` | `tiny` reaps and forwards signals; `none` execs the payload as pid 1. | `tiny` |
 | `--nesting` | Allow the payload to start cells (user namespaces, setfcap kept, delegated cgroup if available). | off |

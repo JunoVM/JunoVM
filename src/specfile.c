@@ -4,6 +4,7 @@
 #include "ns/ns.h"
 #include <ctype.h>
 #include <errno.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -271,6 +272,22 @@ static int yes_no(const char *value, const char *yes, const char *no, bool *out)
 }
 
 static int opt_mount(juno_spec *spec, const char *value) { return yes_no(value, "allow", "deny", &spec->mount_ok); }
+static int opt_ns(juno_spec *spec, const char *value) { return yes_no(value, "child", "none", &spec->ns_child); }
+
+static int opt_ns_cap(juno_spec *spec, const char *value)
+{
+	char *end;
+	long fd;
+
+	if (strncmp(value, "fd:", 3) || !value[3])
+		return -EINVAL;
+	errno = 0;
+	fd = strtol(value + 3, &end, 10);
+	if (errno || *end || fd < 3 || fd > INT_MAX)
+		return -EINVAL;
+	return juno_spec_pass_fd(spec, (int)fd, (int)fd);
+}
+
 static int opt_pristine(juno_spec *spec, const char *value) { return yes_no(value, "yes", "no", &spec->pristine_root); }
 static int opt_ctty(juno_spec *spec, const char *value) { return yes_no(value, "keep", "new", &spec->ctty_keep); }
 
@@ -717,7 +734,7 @@ static const struct spec_option {
 	{ "preset-applied", opt_preset_applied }, { "compat-pids", opt_compat_pids },
 	{ "mount", opt_mount }, { "userspec", opt_userspec }, { "groups", opt_groups },
 	{ "host-ns", opt_host_ns }, { "isolate", opt_isolate }, { "proc", opt_proc }, { "sys", opt_sys },
-	{ "dev", opt_dev }, { "device", opt_device }, { "pristine-root", opt_pristine }, { "ctty", opt_ctty },
+	{ "dev", opt_dev }, { "device", opt_device }, { "pristine-root", opt_pristine }, { "ctty", opt_ctty }, { "ns", opt_ns }, { "ns-cap", opt_ns_cap },
 	{ "snapshot-include", opt_snapshot_include },
 	{ "delegate", opt_delegate }, { "delegate-max-cells", opt_deleg_cells },
 	{ "delegate-max-mem", opt_deleg_mem }, { "delegate-max-pids", opt_deleg_pids }, { "delegate-max-disk", opt_deleg_disk }, { "parent", opt_parent },
@@ -1175,6 +1192,8 @@ static const char *const fs_names[] = { "", "fresh", "host", "none" };
 		fputs("pristine-root = yes\n", fp);
 	if (spec->ctty_keep)
 		fputs("ctty = keep\n", fp);
+	if (spec->ns_child)
+		fputs("ns = child\n", fp);
 	if (spec->userspec[0])
 		juno_put_key_value(fp, "userspec", spec->userspec);
 	if (spec->groups[0])

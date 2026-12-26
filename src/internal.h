@@ -74,6 +74,7 @@ struct juno_spec {
 	bool mount_ok;			/* mount = allow */
 	bool host_ipc, host_uts;	/* host-ns = ipc / uts */
 	bool pristine_root, ctty_keep;
+	bool ns_child;			/* ns = child: the payload runs in a child nexus namespace */
 	int proc_mode, sys_mode, dev_mode;	/* JUNO_FS_*; 0 = the default */
 	char userspec[256];		/* "" = unset */
 	char groups[1024];		/* "" = unset */

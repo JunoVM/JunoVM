@@ -87,6 +87,8 @@ Which keys each backend accepts (`juno probe --keys [BACKEND]` prints the same c
 | `device` | yes | refused | ns-only; repeatable |
 | `pristine-root` | yes | refused | ns-only (chroot options) |
 | `ctty` | yes | refused | ns-only (chroot options) |
+| `ns` | yes | refused | ns-only; `child` joins a new child nexus namespace before the payload |
+| `ns-cap` | yes (not saved) | refused | ns-only; `fd:N` keeps launcher fd N open at N, repeatable |
 | `tmpfs` | yes | yes | mounted by the guest init |
 | `net` | yes | caveat | `none`, `nat`, `nat:lan` and `nat:host` map (user-mode; the mode is the host cell's policy, host-cell `off` behaves like `nat`); `host` and `shared` are refused |
 | `egress-deny` | yes | refused | ns-only (pasta rules) |
@@ -249,6 +251,8 @@ Keys that let a `dir:` or `overlay` root behave like chroot(8) (chnonroot is bui
 | `proc` | `fresh`, `host`, `none` | `fresh` (`host` with a host pid namespace) | `host` binds the host `/proc` read-only and needs `host-ns = pid` |
 | `sys` | `none`, `host` | `none` (`host` with a host pid namespace) | `host` binds the host `/sys` read-only |
 | `dev` | `cell`, `host`, `none` | `cell` | `host` binds the host `/dev` (device nodes kept); under a policy it needs `allow-device = /dev` |
+| `ns` | `child`, `none` | `none` | the payload runs in a new child of the cell's nexus namespace (NEXUS_NS_CREATE then NEXUS_NS_JOIN on `/dev/nexus`, before landlock and seccomp). Fails the start on a missing device, quota (`EDQUOT`) or nesting depth (`ELOOP`). Needs `/dev/nexus` in the cell (`dev = host`, `--legacy`) |
+| `ns-cap` | `fd:N` (N >= 3) | none | launcher fd N stays open in the cell at N. Repeatable; a runtime pass_fd, not saved in the spec file |
 | `pristine-root` | `yes`, `no` | `no` | the root is not written to: no tmpfs on `/tmp` and `/run` (the root's own stay), no mountpoint is created (a missing `/proc`, `/sys` or `/dev` is skipped, a missing bind target or one of another type fails), no cell init is bound (the payload runs as with `init = none`) |
 | `ctty` | `new`, `keep` | `new` | `keep`: when stdin is a terminal the payload stays in the caller's session, so it keeps the controlling terminal and job control (`TIOCSTI` is blocked by `default`, `denylist` and `strict`) |
 

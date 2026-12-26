@@ -81,7 +81,7 @@ const struct juno_rule juno_qemu_rules[] = {
 	{ "compat-pids", "is ns-only (pids come from the guest kernel)", "compat-pids", set_compat_pids, NULL, 0 },
 	{ "nesting", "is ns-only", "nesting", set_nesting, NULL, 0 },
 	{ "init = none", "is ns-only (the guest always runs juno-init)", "init = none", set_init_none, NULL, 0 },
-	{ "pass_fd", "is ns-only (file descriptors cannot cross a VM)", NULL, set_nfds, NULL, 0 },
+	{ "pass_fd", "is ns-only (file descriptors cannot cross a VM)", "ns-cap", set_nfds, NULL, 0 },
 	{ "delegate", "is ns-only", DELEG, set_delegate, NULL, 0 },
 	{ "parent", "is ns-only", "parent", set_parent, NULL, 0 },
 	{ "disk-max", "is ns-only for now (no guest disk meter)", "disk-max", set_disk, NULL, 0 },
@@ -122,7 +122,7 @@ const struct juno_rule juno_docker_rules[] = {
 	{ "compat32", "is ns-only", "compat32", set_compat32, NULL, 0 },
 	{ "compat-pids", "is ns-only", "compat-pids", set_compat_pids, NULL, 0 },
 	{ "nesting", "is ns-only", "nesting", set_nesting, NULL, 0 },
-	{ "pass_fd", "is ns-only (file descriptors cannot reach a container through the CLI)", NULL, set_nfds, NULL, 0 },
+	{ "pass_fd", "is ns-only (file descriptors cannot reach a container through the CLI)", "ns-cap", set_nfds, NULL, 0 },
 	{ "delegate", "is ns-only", DELEG, set_delegate, NULL, 0 },
 	{ "parent", "is ns-only", "parent", set_parent, NULL, 0 },
 	{ "disk-max", "is ns-only", "disk-max", set_disk, NULL, 0 },
@@ -156,7 +156,7 @@ int juno_rules_check(const struct juno_rule *rules, size_t n, const juno_spec *s
 /* the chroot keys: ns-only on every other backend */
 static const struct { const char *key; } chroot_keys[] = {
 	{ "mount" }, { "userspec" }, { "groups" }, { "host-ns" }, { "proc" }, { "sys" }, { "dev" },
-	{ "pristine-root" }, { "ctty" }, { "seccomp = denylist" }, { "seccomp = abi" }, { "device" },
+	{ "pristine-root" }, { "ctty" }, { "seccomp = denylist" }, { "seccomp = abi" }, { "device" }, { "ns" },
 };
 
 static bool has_device(const juno_spec *s)
@@ -171,7 +171,7 @@ static bool chroot_set(const juno_spec *s, size_t i)
 {
 	bool set[] = { s->mount_ok, s->userspec[0], s->groups[0], s->host_ipc || s->host_uts, s->proc_mode,
 		s->sys_mode, s->dev_mode, s->pristine_root, s->ctty_keep, s->seccomp == JUNO_SECCOMP_DENYLIST,
-		s->seccomp == JUNO_SECCOMP_ABI, has_device(s) };
+		s->seccomp == JUNO_SECCOMP_ABI, has_device(s), s->ns_child };
 
 	return set[i];
 }

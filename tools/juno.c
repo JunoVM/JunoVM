@@ -164,6 +164,7 @@ static int usage(void)
 	      "  --restart no|on-failure|always  --max-restarts N  --compat32  --legacy  --legacy-layers FILE  --legacy-home DIR[:SKEL]  -t\n"
 	      "  --mount allow  --userspec USER[:GROUP]  --groups G1,G2  --host-ns pid|net|ipc|uts  --isolate\n"
 	      "  --proc fresh|host|none  --sys none|host  --dev cell|host|none  --device PATH  --pristine-root yes  --ctty keep\n"
+	      "  --ns child  --ns-cap fd:N\n"
 	      "  --net nat[:lan|:host]  --mem-fallback rlimit  --tmp-size N  --run-size N  --shm-size N\n"
 	      "  --log-max N  --egress-deny CIDR  --egress-allow CIDR  --egress-proxy-allow HOST:PORT\n"
 	      "  --egress-route NAME=https://HOST[:PORT][/BASE]  --egress-route-header NAME:Header=secret:NAME\n"
@@ -202,7 +203,7 @@ static const char *const value_options[] = {
 	"egress-allow", "egress-proxy-allow", "mask", "mask-opt", "policy", "egress-route",
 	"egress-route-header", "secret-source", "snapshot-include", "delegate", "delegate-max-cells", "delegate-max-mem",
 	"delegate-max-pids", "delegate-max-disk", "disk-max", "apparmor", "apparmor-opt",
-	"overlay", "mount", "userspec", "groups", "host-ns", "proc", "sys", "dev", "device", "pristine-root", "ctty",
+	"overlay", "mount", "userspec", "groups", "host-ns", "proc", "sys", "dev", "device", "pristine-root", "ctty", "ns", "ns-cap",
 };
 
 static int is_value_option(const char *key)

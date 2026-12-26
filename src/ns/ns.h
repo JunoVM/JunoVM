@@ -103,6 +103,7 @@ int ns_mount_at(int root_fd, const char *src, const char *rel, const char *type,
 int ns_fds_prepare(struct ns_ctx *c);
 void ns_keep(int fd);
 int ns_harden(struct ns_ctx *c);
+void ns_nexus_join(struct ns_ctx *c);
 void ns_cgroup_delegate(struct ns_ctx *c);
 int ns_run(struct ns_ctx *c) __attribute__((noreturn));
 void ns_exec_payload(struct ns_ctx *c) __attribute__((noreturn));

@@ -9,7 +9,7 @@ CFLAGS  := -std=c11 -D_GNU_SOURCE -D_FILE_OFFSET_BITS=64 -D_TIME_BITS=64 -O2 -g 
 LDFLAGS := -Wl,-z,relro,-z,now,-z,noexecstack
 SRCS    := src/spec.c src/error.c src/backend.c src/qemu.c src/probe.c src/specfile.c src/json.c src/ctl.c src/supervisor.c \
            src/ns/start.c src/ns/root.c src/ns/dev.c src/ns/idmap.c src/ns/init.c \
-           src/ns/harden.c src/ns/seccomp.c src/ns/landlock.c src/ns/cgroup.c \
+           src/ns/harden.c src/ns/nexus.c src/ns/seccomp.c src/ns/landlock.c src/ns/cgroup.c \
            src/ns/net.c src/ns/fwd.c src/ns/exec.c src/ns/safe.c src/ns/pasta.c src/ns/egress.c src/ns/proxy.c src/ns/route.c src/secret.c src/preset.c src/up.c src/policy.c src/snapshot.c src/image_root.c src/delegate.c src/bclient.c src/imgtar.c src/image.c src/chroot.c src/rules.c src/docker.c
 OBJS    := $(SRCS:%.c=build/%.o)
 
@@ -20,7 +20,7 @@ ifeq ($(DIVERSITY),1)
 CC := $(XDLINKER_BIN)/xdlinker-cc
 endif
 
-all: build/libjuno.a build/libjuno.so.0.1.0 build/juno build/juno-init build/juno-qinit build/api_test build/so_test build/json_fuzz build/juno_helper build/juno_helper32 build/imgtar_drv
+all: build/libjuno.a build/libjuno.so.0.1.0 build/juno build/juno-init build/juno-qinit build/api_test build/so_test build/json_fuzz build/juno_helper build/juno_helper32 build/nexus_probe build/imgtar_drv
 
 build/%.o: %.c src/image.h src/internal.h src/json.h src/ns/ns.h include/juno.h src/ns/sc_names.inc
 	@mkdir -p $(dir $@)
@@ -88,6 +88,10 @@ build/juno_helper: tests/helper.c
 	@mkdir -p build
 	$(CC) $(CFLAGS) -static $< -o $@
 
+build/nexus_probe: tests/nexus_probe.c src/ns/nexus_abi.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) -static $< -o $@
+
 # freestanding 32-bit test program; skipped quietly when the compiler cannot build it
 build/juno_helper32: tests/helper32.c
 	@mkdir -p build
@@ -102,7 +106,7 @@ test: all
 	export JUNO_TEST_TMP=$$(mktemp -d /tmp/juno-make.XXXXXX); rc=0; \
 	bash tests/run.sh || rc=1; bash tests/shconf.sh || rc=1; ./build/json_fuzz || rc=1; ./build/api_test || rc=1; bash tests/cgroup.sh || rc=1; \
 	bash tests/trial_agent.sh || rc=1; bash tests/trial_mail.sh || rc=1; bash tests/install_test.sh || rc=1; \
-	bash tests/adversarial.sh || rc=1; bash tests/events.sh || rc=1; bash tests/policy.sh || rc=1; bash tests/mask.sh || rc=1; bash tests/secrets.sh || rc=1; bash tests/route_keepalive.sh || rc=1; bash tests/snapshot.sh || rc=1; bash tests/image_root.sh || rc=1; bash tests/cow.sh || rc=1; bash tests/sh.sh || rc=1; bash tests/chroot_opts.sh || rc=1; bash tests/delegate.sh || rc=1; bash tests/disk.sh || rc=1; bash tests/qemu_dryrun.sh || rc=1; bash tests/docker_dryrun.sh || rc=1; bash tests/docker_backend.sh || rc=1; bash tests/qemu_boot.sh || rc=1; bash tests/qemu_hostcell.sh || rc=1; bash tests/qemu_exec.sh || rc=1; bash tests/qemu_image.sh || rc=1; bash tests/qinit_test.sh || rc=1; bash tests/backends.sh || rc=1; bash tests/apparmor.sh || rc=1; bash tests/fuzz_protocol.sh || rc=1; bash tests/fuzz_files.sh || rc=1; bash tests/imgtar.sh || rc=1; bash tests/image_store.sh || rc=1; $(MAKE) -s test-go || rc=1; \
+	bash tests/adversarial.sh || rc=1; bash tests/events.sh || rc=1; bash tests/policy.sh || rc=1; bash tests/mask.sh || rc=1; bash tests/secrets.sh || rc=1; bash tests/route_keepalive.sh || rc=1; bash tests/snapshot.sh || rc=1; bash tests/image_root.sh || rc=1; bash tests/cow.sh || rc=1; bash tests/sh.sh || rc=1; bash tests/chroot_opts.sh || rc=1; bash tests/nexus_ns.sh || rc=1; bash tests/delegate.sh || rc=1; bash tests/disk.sh || rc=1; bash tests/qemu_dryrun.sh || rc=1; bash tests/docker_dryrun.sh || rc=1; bash tests/docker_backend.sh || rc=1; bash tests/qemu_boot.sh || rc=1; bash tests/qemu_hostcell.sh || rc=1; bash tests/qemu_exec.sh || rc=1; bash tests/qemu_image.sh || rc=1; bash tests/qinit_test.sh || rc=1; bash tests/backends.sh || rc=1; bash tests/apparmor.sh || rc=1; bash tests/fuzz_protocol.sh || rc=1; bash tests/fuzz_files.sh || rc=1; bash tests/imgtar.sh || rc=1; bash tests/image_store.sh || rc=1; $(MAKE) -s test-go || rc=1; \
 	$(MAKE) -s check-tmp || rc=1; exit $$rc
 
 # Go client tests (stdlib only); JUNO_BIN picks the juno binary under test. SKIP without a go toolchain.

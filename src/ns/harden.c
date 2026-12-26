@@ -283,6 +283,7 @@ int ns_harden(struct ns_ctx *ctx)
 			set_rlimit(ctx, RLIMIT_AS, spec->limit[JUNO_LIMIT_MEMORY], "memory");
 	}
 
+	ns_nexus_join(ctx);
 	apply_apparmor(ctx, spec);
 
 	close_others();
