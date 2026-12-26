@@ -4,6 +4,7 @@
  * launcher (environment, argument list, heap) survives in pid 1.
  * usage: juno-init vPROTO PAYLOAD_PID TIMEOUT_MS TIMEOUT_FD DUMPABLE */
 #include <errno.h>
+#include "juno.h"
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -67,6 +68,10 @@ int main(int argc, char **argv)
 	long timeout_ms;
 	int dumpable;
 
+	if (argc == 2 && !strcmp(argv[1], "--version")) {
+		puts("juno-init " JUNO_VERSION);
+		return 0;
+	}
 	if (argc < 2 || strcmp(argv[1], "v" INIT_PROTO)) {
 		fprintf(stderr, "juno-init: version mismatch with juno (init speaks %s, got %s); "
 			"juno and juno-init must come from the same build\n", INIT_PROTO,
