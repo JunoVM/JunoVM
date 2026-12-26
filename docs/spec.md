@@ -143,6 +143,30 @@ Which keys each backend accepts. `refused` stops a start with an error naming th
 | `parent` | yes | refused | ns-only |
 | `argv` | yes | yes | sent to the guest init |
 
+### Setter classes
+
+Each `juno_spec_*` setter in `include/juno.h` is neutral (every backend maps it), ns-only (the qemu and docker backends refuse it with `UNSUPPORTED` naming the key, or accept it as a caveat as listed above) or a backend option (namespaced `qemu.*` / `docker.*`, refused by every other backend). `juno_start` and `--dry-run` check this before any work, so a refused spec has no side effects.
+
+| setter | class | honoured by |
+|---|---|---|
+| `set_backend` | neutral | all |
+| `set_root`, `add_mount` (bind, bind-ro, tmpfs) | neutral | ns, qemu (`host-ro`, `dir`, `image`); docker uses `docker.image` |
+| `add_layer`, `add_cow`, `add_mask`, `clear_masks`, `uncow` | ns-only | ns |
+| `set_policy`, `check_policy` | neutral | resolved before the backend |
+| `set_net` | neutral | ns (all modes); qemu and docker (`none`, `nat*`) |
+| `set_limit` | neutral for mem, pids, timeout; ns-only for nofile, cpu-weight, disk and the tmpfs sizes | ns; qemu and docker as listed in the table above |
+| `clear_limits` | neutral | all |
+| `set_seccomp`, `keep_cap`, `clear_keepcaps`, `add_landlock`, `clear_landlock`, `set_apparmor` | ns-only | ns (qemu accepts `seccomp` default/off as a caveat) |
+| `set_argv`, `set_env`, `set_cwd`, `set_hostname`, `set_stdio` | neutral | all |
+| `pass_fd` | ns-only | ns |
+| `set_init`, `set_nesting`, `set_init_dumpable`, `clear_init_dumpable`, `set_compat32`, `set_idmap_full`, `set_user`, `clear_user` | ns-only | ns |
+| `apply_preset` | neutral | all (ns-only keys it sets become caveats on qemu) |
+| `set_tty` | neutral | ns, qemu; refused by docker |
+| `add_publish` | neutral | ns, qemu (`hostfwd`, needs `net = nat`), docker |
+| `set_restart` | neutral | all (the supervisor) |
+| `set_option` with `qemu.*` | backend option | qemu |
+| `set_option` with `docker.*` | backend option | docker |
+
 ## AppArmor
 
 AppArmor is optional everywhere: with neither key a spec behaves exactly as before, on a host

@@ -40,6 +40,11 @@ int juno_start(const juno_spec *spec, juno_cell **out)
 	rc = juno_backend_need(backend, spec->backend);
 	if (rc)
 		return rc;
+	rc = juno_chroot_opts_ns_only(spec);
+	if (!rc && backend->validate)
+		rc = backend->validate(spec);
+	if (rc)
+		return rc;
 	if (spec->root_kind != JUNO_ROOT_IMAGE || backend != &juno_ns_backend)
 		return start(spec, backend, out);
 	rc = juno_image_expand(spec, &expanded, &tmp_upper);
@@ -59,15 +64,8 @@ int juno_start(const juno_spec *spec, juno_cell **out)
 static int start(const juno_spec *spec, const struct juno_backend *backend, juno_cell **out)
 {
 	juno_cell *cell;
-	int rc = juno_chroot_opts_ns_only(spec);
+	int rc;
 
-	if (rc)
-		return rc;
-	if (backend->validate) {
-		rc = backend->validate(spec);
-		if (rc)
-			return rc;
-	}
 	if (!spec->argv || !spec->argv[0]) {
 		juno_seterr("spec: no command given");
 		return -EINVAL;

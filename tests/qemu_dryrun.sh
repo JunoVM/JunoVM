@@ -113,6 +113,16 @@ nat_mode() {
 nat_mode nat:host
 nat_mode nat:lan
 
+# a refused key stops juno_start before any work: the error names the key and nothing is created
+err=$("$JUNO" run --backend qemu --qemu.kernel /k --qemu.initrd /i --keep-cap net_raw --quiet -- /bin/true 2>&1 >/dev/null); rc=$?
+if [ $rc -ne 0 ] && case $err in *"'keep-cap' is ns-only"*) true;; *) false;; esac; then
+	ok start-refuses-before-work "start refused: $(echo "$err" | head -1)"
+else
+	bad start-refuses-before-work "rc=$rc: $err"
+fi
+err=$("$JUNO" run --backend qemu --qemu.kernel /k --qemu.initrd /i --root image:nope --nesting --quiet -- /bin/true 2>&1 >/dev/null)
+case $err in *"'nesting' is ns-only"*) ok start-validates-first "key refusal comes before the image lookup";; *) bad start-validates-first "$err";; esac
+
 # no kernel: a clear error
 err=$("$JUNO" run --backend qemu --dry-run --quiet -- /bin/true 2>&1 >/dev/null)
 case $err in *"qemu.kernel and qemu.initrd are required"*) ok need-kernel "$err";; *) bad need-kernel "$err";; esac
