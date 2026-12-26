@@ -10,7 +10,7 @@ LDFLAGS := -Wl,-z,relro,-z,now,-z,noexecstack
 SRCS    := src/spec.c src/error.c src/backend.c src/qemu.c src/probe.c src/specfile.c src/json.c src/ctl.c src/supervisor.c \
            src/ns/start.c src/ns/root.c src/ns/dev.c src/ns/idmap.c src/ns/init.c \
            src/ns/harden.c src/ns/seccomp.c src/ns/landlock.c src/ns/cgroup.c \
-           src/ns/net.c src/ns/fwd.c src/ns/exec.c src/ns/safe.c src/ns/pasta.c src/ns/egress.c src/ns/proxy.c src/ns/route.c src/secret.c src/preset.c src/up.c src/policy.c src/snapshot.c src/image_root.c src/delegate.c src/bclient.c src/imgtar.c src/image.c src/chroot.c src/docker.c
+           src/ns/net.c src/ns/fwd.c src/ns/exec.c src/ns/safe.c src/ns/pasta.c src/ns/egress.c src/ns/proxy.c src/ns/route.c src/secret.c src/preset.c src/up.c src/policy.c src/snapshot.c src/image_root.c src/delegate.c src/bclient.c src/imgtar.c src/image.c src/chroot.c src/rules.c src/docker.c
 OBJS    := $(SRCS:%.c=build/%.o)
 
 # DIVERSITY=1: a seeded function and data layout per build (xdlinker); the

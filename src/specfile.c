@@ -198,6 +198,7 @@ static int opt_root(juno_spec *spec, const char *value)
 	return -EINVAL;
 }
 
+static int opt_device(juno_spec *spec, const char *value) { return juno_spec_add_device(spec, value); }
 static int opt_layer(juno_spec *spec, const char *value) { return juno_spec_add_layer(spec, value); }
 static int opt_bind(juno_spec *spec, const char *value) { return split_bind(spec, value, 0); }
 static int opt_bind_ro(juno_spec *spec, const char *value) { return split_bind(spec, value, JUNO_MNT_RO); }
@@ -716,11 +717,16 @@ static const struct spec_option {
 	{ "preset-applied", opt_preset_applied }, { "compat-pids", opt_compat_pids },
 	{ "mount", opt_mount }, { "userspec", opt_userspec }, { "groups", opt_groups },
 	{ "host-ns", opt_host_ns }, { "isolate", opt_isolate }, { "proc", opt_proc }, { "sys", opt_sys },
-	{ "dev", opt_dev }, { "pristine-root", opt_pristine }, { "ctty", opt_ctty },
+	{ "dev", opt_dev }, { "device", opt_device }, { "pristine-root", opt_pristine }, { "ctty", opt_ctty },
 	{ "snapshot-include", opt_snapshot_include },
 	{ "delegate", opt_delegate }, { "delegate-max-cells", opt_deleg_cells },
 	{ "delegate-max-mem", opt_deleg_mem }, { "delegate-max-pids", opt_deleg_pids }, { "delegate-max-disk", opt_deleg_disk }, { "parent", opt_parent },
 };
+
+const char *juno_spec_option_key(size_t i)
+{
+	return i < sizeof spec_options / sizeof *spec_options ? spec_options[i].key : NULL;
+}
 
 int juno_spec_set_option(juno_spec *spec, const char *key, const char *value)
 {
@@ -1023,6 +1029,12 @@ static void write_mounts(const juno_spec *spec, FILE *fp)
 				fputc(':', fp);
 				put_escaped(fp, mount->src);
 			}
+			fputc('\n', fp);
+			continue;
+		}
+		if (mount->flags & JUNO_MNT_DEVICE) {
+			fputs("device = ", fp);
+			put_escaped(fp, mount->src);
 			fputc('\n', fp);
 			continue;
 		}

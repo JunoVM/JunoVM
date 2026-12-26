@@ -723,7 +723,7 @@ static int check_writable(const juno_spec *s, const struct juno_policy *p, juno_
 		else if (i == -1)
 			src = s->root_kind == JUNO_ROOT_OVERLAY ? s->root_path : NULL;
 		else	/* a delegated child's read-only binds are pinned and judged like writable ones */
-			src = (s->mounts[i].kind == JUNO_MOUNT_BIND && !(s->mounts[i].flags & JUNO_MNT_INTERNAL) &&
+			src = (s->mounts[i].kind == JUNO_MOUNT_BIND && !(s->mounts[i].flags & (JUNO_MNT_INTERNAL | JUNO_MNT_DEVICE)) &&
 			       (!(s->mounts[i].flags & JUNO_MNT_RO) || s->parent)) ||
 			      s->mounts[i].kind == JUNO_MOUNT_COW ? s->mounts[i].src : NULL;
 		if (!src)

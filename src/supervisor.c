@@ -269,6 +269,8 @@ static void check_oom(struct supervisor *sup, bool force)
 	}
 }
 
+static void log_write(struct supervisor *sup, const char *data, size_t len);
+
 static void emit_started(struct supervisor *sup)
 {
 	char fields[64];
@@ -277,6 +279,18 @@ static void emit_started(struct supervisor *sup)
 	sup->oom_check_ms = 0;
 	snprintf(fields, sizeof fields, "\"pid\":%d", sup->cell ? juno_cell_pid(sup->cell) : 0);
 	emit_event(sup, "started", fields, false);
+	for (int i = 0; sup->spec && i < sup->spec->nmounts; i++) {
+		const struct juno_mount *m = &sup->spec->mounts[i];
+		char line[512];
+		int n;
+
+		if (!(m->flags & JUNO_MNT_DEVICE))
+			continue;
+		n = snprintf(line, sizeof line, "juno: device %s granted\n", m->src);
+		log_write(sup, line, n < (int)sizeof line ? n : (int)sizeof line - 1);
+		snprintf(fields, sizeof fields, "\"path\":\"%.40s\"", m->src);
+		emit_event(sup, "device", fields, false);
+	}
 }
 
 static int format_status(const struct supervisor *sup, char *buf, size_t len)

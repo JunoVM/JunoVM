@@ -52,6 +52,7 @@ int        juno_spec_add_mount(juno_spec *, int kind, const char *src,
 /* DST shows lower through an overlay whose writes go to upper (NULL: a per-cell dir of a named cell). */
 int        juno_spec_add_cow(juno_spec *, const char *lower, const char *dst, const char *upper);
 /* Hides a path: a directory shows an empty read-only tmpfs, a file an empty read-only file. */
+int        juno_spec_add_device(juno_spec *, const char *path);
 int        juno_spec_add_mask(juno_spec *, const char *path, unsigned flags);
 void       juno_spec_clear_masks(juno_spec *);
 void       juno_spec_uncow(juno_spec *);
@@ -174,6 +175,10 @@ int        juno_net_remove(const char *name);
 /* Validates the spec against its backend and prints the command lines a boot would run (qemu only). */
 int        juno_dry_run(const juno_spec *, FILE *out);
 int        juno_probe(const char *backend, char *report, size_t len);
+/* Every spec key with what the backend does with it, one "KEY STATUS" line each: supported, ns-only
+ * or refused (another reason). Value-specific refusals ("seccomp = strict") follow as lines of
+ * their own. Read from the tables start-time validation uses. NULL backend means ns. */
+int        juno_probe_keys(const char *backend, char *buf, size_t len);
 /* The caveats the last validation of the qemu backend (juno_start or juno_dry_run) accepted
  * instead of refusing: keys a preset set that a VM does not apply, one "caveat: ... not applied:
  * the VM is the boundary" line each. Empty when it accepted none; returns the bytes written. */

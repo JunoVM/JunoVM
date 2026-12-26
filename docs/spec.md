@@ -54,7 +54,7 @@ Unknown keys are an error with the line number (`FILE:LINE: unknown key 'x'`).
 
 ## Backends
 
-Which keys each backend accepts. `refused` stops a start with an error naming the key; `caveat` is accepted with a limit given in the note; `n/a` means the key is resolved before the backend runs. On `qemu` a spec that carries a preset (`preset-applied`) turns the ns-only keys that preset sets into caveats instead of refusals: `caveat: KEY not applied: the VM is the boundary` (backends.md). `workspace` and `broker` only parameterize the `agent` preset.
+Which keys each backend accepts (`juno probe --keys [BACKEND]` prints the same classification for one backend). `refused` stops a start with an error naming the key; `caveat` is accepted with a limit given in the note; `n/a` means the key is resolved before the backend runs. On `qemu` a spec that carries a preset (`preset-applied`) turns the ns-only keys that preset sets into caveats instead of refusals: `caveat: KEY not applied: the VM is the boundary` (backends.md). `workspace` and `broker` only parameterize the `agent` preset.
 
 | key | ns | qemu | note |
 |---|---|---|---|
@@ -84,6 +84,7 @@ Which keys each backend accepts. `refused` stops a start with an error naming th
 | `proc` | yes | refused | ns-only (chroot options) |
 | `sys` | yes | refused | ns-only (chroot options) |
 | `dev` | yes | refused | ns-only (chroot options) |
+| `device` | yes | refused | ns-only; repeatable |
 | `pristine-root` | yes | refused | ns-only (chroot options) |
 | `ctty` | yes | refused | ns-only (chroot options) |
 | `tmpfs` | yes | yes | mounted by the guest init |
@@ -188,6 +189,8 @@ A policy can require the switch for every cell it governs with `require-apparmor
 (security.md).
 
 ## Masks
+
+`device = PATH` (repeatable, `--device PATH`) grants the host block or character device at PATH inside the cell at the same path. It is a bind of the node, so under a policy it needs `allow-device`; the path must exist and be a device node when the key is read. Each grant is written to the cell log (`juno: device PATH granted`) and emitted as a `device` event at every start. It is ns-only: the qemu and docker backends refuse it.
 
 `mask = PATH` makes a path look absent inside the cell. A directory gets an empty read-only tmpfs (mode 0555, 4 KiB, no suid/dev/exec) over it; any other file gets an empty read-only file bound over it. Masks are applied after every other mount (`bind`, `tmpfs`, the root's own mounts), so they win over all of them, and the host's contents are not reachable through `/proc/self/root`, `..` or the mask's parent. The cell cannot unmount a mask (no `CAP_SYS_ADMIN`; `umount` fails with `EPERM` under both `default` and `strict` seccomp) and cannot remove or rename a masked file (`EBUSY`). Masking inside a writable `bind` hides the subtree for the cell only; the host directory is not written.
 

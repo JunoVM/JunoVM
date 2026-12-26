@@ -24,6 +24,8 @@ With `qemu.host-cell = on` (the default) the supervisor stays on the host and st
 
 ## Spec audit
 
+`juno probe --keys [BACKEND]` (default `ns`; `juno_probe_keys` in the library) prints every spec key as `KEY STATUS`, status `supported`, `ns-only` or `refused` (another reason, e.g. a key of another backend). Value-specific refusals (`seccomp = strict`, `net = host`) follow as lines of their own. The list is read from the tables start-time validation walks (`src/rules.c`), so it cannot disagree with what a start refuses.
+
 | Key / setter | Class | ns | qemu |
 |---|---|---|---|
 | `argv`, `env`, `cwd`, `hostname`, `tty`, stdio | neutral | yes | in the guest's `/cfg/run` (stdio is the serial console) |

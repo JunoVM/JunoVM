@@ -146,6 +146,8 @@ static int newline_refused(const char *name)
  * preset used turns those refusals into caveats too ("not applied: the VM is the boundary"). */
 static int qemu_validate(const juno_spec *s)
 {
+	int rc;
+
 	preset_caveats[0] = 0;
 	if (s->qemu_opt[QO_DOCKER_IMAGE])
 		return refuse("docker.image", "belongs to the docker backend");
@@ -165,71 +167,13 @@ static int qemu_validate(const juno_spec *s)
 		if ((m->src && strchr(m->src, '\n')) || (m->dst && strchr(m->dst, '\n')))
 			return newline_refused("mount");
 	}
-	if (s->nll && !preset_ok(s, "landlock rules"))
-		return refuse("landlock", "is ns-only (rules cannot restrict a guest)");
-	/* apparmor-opt is optional everywhere and simply does not apply to a guest; a profile the
-	 * spec requires cannot be enforced there, so the start is refused instead of ignored */
-	if (s->apparmor && !s->apparmor_opt)
-		return refuse("apparmor", "is ns-only (a profile cannot confine a guest)");
-	if (s->keepcaps)
-		return refuse("keep-cap", "is ns-only");
-	if (s->seccomp == JUNO_SECCOMP_STRICT && !preset_ok(s, "seccomp = strict"))
-		return refuse("seccomp = strict", "is ns-only (the VM is the boundary; use default or off)");
-	if (s->seccomp == JUNO_SECCOMP_ALLOWLIST)
-		return refuse("seccomp = allowlist", "is ns-only (the VM is the boundary; use default or off)");
-	if (s->seccomp == JUNO_SECCOMP_LEARN)
-		return refuse("seccomp = learn", "is ns-only (the VM is the boundary; use default or off)");
-	if (s->seccomp == JUNO_SECCOMP_FILE)
-		return refuse("seccomp = file", "is ns-only (the VM is the boundary; use default or off)");
-	if (s->idmap_full && !preset_ok(s, "idmap = full"))
-		return refuse("idmap = full", "is ns-only");
-	if (s->user_set)
-		return refuse("user", "is ns-only (the guest init runs as root)");
-	if (s->compat32)
-		return refuse("compat32", "is ns-only");
-	if (s->compat_pids)
-		return refuse("compat-pids", "is ns-only (pids come from the guest kernel)");
-	if (s->nesting)
-		return refuse("nesting", "is ns-only");
-	if (s->init == JUNO_INIT_NONE)
-		return refuse("init = none", "is ns-only (the guest always runs juno-init)");
-	if (s->nfds)
-		return refuse("pass_fd", "is ns-only (file descriptors cannot cross a VM)");
-	if (s->delegate || s->deleg_cells || s->deleg_mem || s->deleg_pids || s->deleg_disk)
-		return refuse("delegate", "is ns-only");
-	if (s->parent)
-		return refuse("parent", "is ns-only");
-	if (s->limit_set[JUNO_LIMIT_DISK])
-		return refuse("disk-max", "is ns-only for now (no guest disk meter)");
-	if (s->init_dump_set && !preset_ok(s, "init-dumpable"))
-		return refuse("init-dumpable", "is ns-only");
-	if (s->mem_fallback)
-		return refuse("mem-fallback", "is ns-only (no RLIMIT_AS fallback in a VM)");
-	if (s->limit_set[JUNO_LIMIT_NOFILE] && !preset_ok(s, "nofile"))
-		return refuse("nofile", "is ns-only");
-	if (s->limit_set[JUNO_LIMIT_CPU_WEIGHT])
-		return refuse("cpu-weight", "is ns-only (cgroup weight; use qemu.cpus)");
-	if (s->tmp_size || s->run_size || s->shm_size || s->tmpfs_size)
-		return refuse("tmp-size/run-size/shm-size/tmpfs-size", "are ns-only");
-	if (s->nsnap_inc)
-		return refuse("snapshot-include", "is ns-only");
-	if (s->n_deny || s->n_allow)
-		return refuse("egress-deny/egress-allow", "are ns-only (pasta rules)");
-	if (s->nproxy || s->nroutes || s->nrhdr || s->secret_source)
-		return refuse("egress-proxy-allow/egress-route/secret-source", "are not supported yet");
-	if (s->root_kind == JUNO_ROOT_OVERLAY || s->nlayers)
-		return refuse("root = overlay", "is ns-only (use root = dir:PATH or qemu.image)");
-	if (s->net == JUNO_NET_HOST || s->net == JUNO_NET_SHARED)
-		return refuse(s->net == JUNO_NET_HOST ? "net = host" : "net = shared", "is ns-only (use none or nat)");
+	if ((rc = juno_rules_check(juno_qemu_rules, juno_qemu_nrules, s, refuse, preset_ok)))
+		return rc;
 	if (s->npubs && s->net != JUNO_NET_NAT)
 		return refuse("publish", "needs net = nat");
 	for (int i = 0; i < s->nmounts; i++) {
 		const struct juno_mount *m = &s->mounts[i];
 
-		if (m->kind == JUNO_MOUNT_MASK)
-			return refuse("mask", "is ns-only");
-		if (m->kind == JUNO_MOUNT_COW)
-			return refuse("bind-cow", "is ns-only");
 		if (m->kind == JUNO_MOUNT_BIND && !plain_path(m->src))
 			return refuse("bind", "source may not contain a comma or newline");
 	}

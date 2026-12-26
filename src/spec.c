@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <arpa/inet.h>
 #include <strings.h>
 
@@ -192,6 +193,27 @@ int juno_spec_add_mount(juno_spec *spec, int kind, const char *src, const char *
 	}
 	spec->nmounts++;
 	return 0;
+}
+
+int juno_spec_add_device(juno_spec *spec, const char *path)
+{
+	struct stat st;
+
+	if (!path || path[0] != '/' || strchr(path, '\n')) {
+		juno_seterr("device: want an absolute path");
+		return -EINVAL;
+	}
+	if (stat(path, &st) < 0) {
+		int rc = -errno;
+
+		juno_seterr("device: %s: %s", path, strerror(errno));
+		return rc;
+	}
+	if (!S_ISBLK(st.st_mode) && !S_ISCHR(st.st_mode)) {
+		juno_seterr("device: %s is not a device node", path);
+		return -ENOTBLK;
+	}
+	return juno_spec_add_mount(spec, JUNO_MOUNT_BIND, path, path, JUNO_MNT_DEVICE);
 }
 
 int juno_spec_add_cow(juno_spec *spec, const char *lower, const char *dst, const char *upper)

@@ -183,22 +183,3 @@ int juno_resolve_runas(const juno_spec *s, struct juno_runas *r)
 	}
 	return 0;
 }
-
-int juno_chroot_opts_ns_only(const juno_spec *s)
-{
-	static const char *const keys[] = { "mount", "userspec", "groups", "host-ns", "proc", "sys", "dev",
-		"pristine-root", "ctty", "seccomp = denylist", "seccomp = abi" };
-	bool set[] = { s->mount_ok, s->userspec[0], s->groups[0], s->host_ipc || s->host_uts, s->proc_mode,
-		s->sys_mode, s->dev_mode, s->pristine_root, s->ctty_keep, s->seccomp == JUNO_SECCOMP_DENYLIST,
-		s->seccomp == JUNO_SECCOMP_ABI };
-
-	if (!strcmp(s->backend, "ns"))
-		return 0;
-	for (size_t i = 0; i < sizeof keys / sizeof *keys; i++) {
-		if (set[i]) {
-			juno_seterr("%s is ns-only", keys[i]);
-			return -EINVAL;
-		}
-	}
-	return 0;
-}

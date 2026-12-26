@@ -130,6 +130,8 @@ case $err in *"qemu.kernel and qemu.initrd are required"*) ok need-kernel "$err"
 # ns refuses qemu keys; dry-run is qemu only; a real start is refused
 err=$("$JUNO" run --qemu.cpus 2 -- /bin/true 2>&1 >/dev/null)
 case $err in *"belongs to the qemu backend"*) ok ns-refuses-qemu-key "$err";; *) bad ns-refuses-qemu-key "$err";; esac
+err=$("$JUNO" run --backend qemu --qemu.kernel /k --qemu.initrd /i --device /dev/null --dry-run -- /bin/true 2>&1 >/dev/null)
+case $err in *"device is ns-only"*) ok qemu-refuses-device "$err";; *) bad qemu-refuses-device "$err";; esac
 err=$("$JUNO" run --dry-run -- /bin/true 2>&1 >/dev/null)
 case $err in *"no dry run"*) ok ns-no-dry-run "$err";; *) bad ns-no-dry-run "$err";; esac
 err=$("$JUNO" run --backend qemu --qemu.kernel /k --qemu.initrd /i --quiet -- /bin/true 2>&1 >/dev/null)
@@ -166,5 +168,20 @@ esac
 
 # saved spec round trip keeps backend and qemu keys
 "$JUNO" run --spec "$G/image-root.cell" --dry-run --quiet >/dev/null && grep -q 'qemu.image' "$G/image-root.cell"; r=$?; chk spec-keys "spec file keys load"
+
+# the key report: from the tables validation uses, so what it calls ns-only is refused
+qk=$("$JUNO" probe --keys qemu); nk=$("$JUNO" probe --keys ns)
+case $qk in *$'\n'"keep-cap ns-only"$'\n'*) ok keys-qemu "qemu reports keep-cap ns-only";; *) bad keys-qemu "$qk";; esac
+case $nk in *$'\n'"keep-cap supported"$'\n'*) ok keys-ns "ns reports keep-cap supported";; *) bad keys-ns "$nk";; esac
+reject_key() {
+	local key=$1; shift
+	case $qk in *$'\n'"$key ns-only"$'\n'*) ;; *) bad "keys-flag-$key" "report does not flag $key"; return;; esac
+	reject "keys-$key" "ns-only" "$@"
+}
+reject_key keep-cap --keep-cap net_raw
+reject_key nesting --nesting
+reject_key compat32 --compat32
+reject_key user --user 1000
+reject_key mem-fallback --mem-fallback rlimit
 
 summary qemu_dryrun.sh

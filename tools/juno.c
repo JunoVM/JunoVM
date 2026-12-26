@@ -143,7 +143,7 @@ static void json_error(int err, const char *msg)
 
 static int usage(void)
 {
-	fputs("usage: juno probe [--backend ns|qemu|docker] | version\n"
+	fputs("usage: juno probe [--backend ns|qemu|docker] | probe --keys [BACKEND] | version\n"
 	      "       juno run [options] [--backend ns|qemu|docker] [--dry-run] [--quiet] -- cmd [args...]\n"
 	      "       juno sh [--hide PATH] [--ro PATH] [--rw PATH] [--cow PATH] [--allow ...] [-- cmd]\n"
 	      "       juno sh --chroot DIR [--as-root] [--overlay] [--compat] [-- cmd]\n"
@@ -163,7 +163,7 @@ static int usage(void)
 	      "  --keep-cap CAP  --landlock-ro PATH  --landlock-rw PATH  --init tiny|none  --init-dumpable yes|no  --nesting\n"
 	      "  --restart no|on-failure|always  --max-restarts N  --compat32  --legacy  --legacy-layers FILE  --legacy-home DIR[:SKEL]  -t\n"
 	      "  --mount allow  --userspec USER[:GROUP]  --groups G1,G2  --host-ns pid|net|ipc|uts  --isolate\n"
-	      "  --proc fresh|host|none  --sys none|host  --dev cell|host|none  --pristine-root yes  --ctty keep\n"
+	      "  --proc fresh|host|none  --sys none|host  --dev cell|host|none  --device PATH  --pristine-root yes  --ctty keep\n"
 	      "  --net nat[:lan|:host]  --mem-fallback rlimit  --tmp-size N  --run-size N  --shm-size N\n"
 	      "  --log-max N  --egress-deny CIDR  --egress-allow CIDR  --egress-proxy-allow HOST:PORT\n"
 	      "  --egress-route NAME=https://HOST[:PORT][/BASE]  --egress-route-header NAME:Header=secret:NAME\n"
@@ -202,7 +202,7 @@ static const char *const value_options[] = {
 	"egress-allow", "egress-proxy-allow", "mask", "mask-opt", "policy", "egress-route",
 	"egress-route-header", "secret-source", "snapshot-include", "delegate", "delegate-max-cells", "delegate-max-mem",
 	"delegate-max-pids", "delegate-max-disk", "disk-max", "apparmor", "apparmor-opt",
-	"overlay", "mount", "userspec", "groups", "host-ns", "proc", "sys", "dev", "pristine-root", "ctty",
+	"overlay", "mount", "userspec", "groups", "host-ns", "proc", "sys", "dev", "device", "pristine-root", "ctty",
 };
 
 static int is_value_option(const char *key)
@@ -2944,6 +2944,17 @@ int main(int argc, char **argv)
 		}
 	}
 
+	if (!strcmp(cmd, "probe") && argc > 2 && !strcmp(argv[2], "--keys")) {
+		char keys[8192];
+
+		rc = juno_probe_keys(argc > 3 ? argv[3] : "ns", keys, sizeof keys);
+		if (rc) {
+			fprintf(stderr, "juno: %s\n", juno_error());
+			return 1;
+		}
+		fputs(keys, stdout);
+		return 0;
+	}
 	if (!strcmp(cmd, "probe")) {
 		char report[2048];
 

@@ -10,6 +10,7 @@ struct json;
 #include <sys/types.h>
 
 #define JUNO_MNT_OPT 0x2u	/* mask: optional */
+#define JUNO_MNT_DEVICE 0x10u	/* a granted host device node: bound at its own path */
 #define JUNO_MNT_INTERNAL 0x8u	/* added by the supervisor after the policy check; never saved */
 struct juno_mount { int kind; char *src, *dst; unsigned flags; char *lower; };	/* cow: src is the upper */
 struct juno_policy;
@@ -85,6 +86,21 @@ struct juno_runas { bool set; int uid, gid, ngroups; bool groups_set; unsigned g
 int juno_resolve_runas(const juno_spec *s, struct juno_runas *out);
 /* 0, or -EINVAL with juno_seterr when a chroot key is set on a backend other than ns */
 int juno_chroot_opts_ns_only(const juno_spec *s);
+
+/* One refusal of a backend: the spec's key is flagged when SET is true. OPTS lists the report names
+ * it covers (comma separated, NULL when it is no spec key), CAVEAT names what a preset's own default
+ * turns it into instead of a refusal. */
+struct juno_rule {
+	const char *key, *why, *opts;
+	bool (*set)(const juno_spec *s);
+	const char *caveat;
+	int cls;
+};
+extern const struct juno_rule juno_qemu_rules[], juno_docker_root_rules[], juno_docker_rules[];
+extern const size_t juno_qemu_nrules, juno_docker_nroot_rules, juno_docker_nrules;
+int juno_rules_check(const struct juno_rule *rules, size_t n, const juno_spec *s,
+		     int (*refuse)(const char *key, const char *why), bool (*preset)(const juno_spec *s, const char *what));
+const char *juno_spec_option_key(size_t i);
 
 struct juno_backend;
 struct juno_cell {

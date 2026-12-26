@@ -979,6 +979,18 @@ mkdir -p "$T/ubind"
 [ "$(stat -c %u "$T/ubind/f" 2>/dev/null)" = "$(id -u)" ]; r=$?; chk user-single-map-owner "file written by the cell is owned by host uid $(id -u), stat says $(stat -c %u "$T/ubind/f" 2>&1)"
 [ "$("$JUNO" run --idmap single -- id -u 2>&1)" = 0 ]; r=$?; chk user-default-root "without --user the payload is uid 0"
 
+# --- device = PATH ------------------------------------------------------------------------------
+o=$("$JUNO" run --device /dev/zero -- sh -c 'head -c 4 /dev/zero | od -An -tx1 | tr -d " \n"' 2>&1)
+[ "$o" = 00000000 ]; r=$?; chk device-grant "--device /dev/zero reads inside the cell: $o"
+o=$("$JUNO" run --device /dev/full -- sh -c 'echo x > /dev/full' 2>&1); r=1; case $o in *"space"*|*"I/O error"*) r=0;; esac
+chk device-grant-full "--device /dev/full is the host node (a write fails): $o"
+o=$("$JUNO" run --device /dev/juno-no-such-dev -- true 2>&1); rc=$?
+[ $rc -ne 0 ] && case $o in *"juno-no-such-dev"*) true;; *) false;; esac; r=$?
+chk device-missing "a missing device path fails cleanly: $o"
+o=$("$JUNO" run --device /etc/passwd -- true 2>&1); rc=$?
+[ $rc -ne 0 ] && case $o in *"not a device node"*) true;; *) false;; esac; r=$?
+chk device-not-node "a regular file is refused: $o"
+
 # --- no leftovers ------------------------------------------------------------
 "$JUNO" ps | tail -n +2 | while read -r n _; do "$JUNO" stop "$n" --time 1 >/dev/null 2>&1; done
 "$JUNO" net ls | tail -n +2 | while read -r n _; do "$JUNO" net rm "$n" >/dev/null 2>&1; done

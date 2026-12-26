@@ -57,6 +57,8 @@ static bool has(const char *s, const char *chars)
 
 static int docker_validate(const juno_spec *s)
 {
+	int rc;
+
 	preset_caveats[0] = 0;
 	for (int i = 0; i < QO_QEMU_MAX; i++)
 		if (s->qemu_opt[i])
@@ -69,60 +71,14 @@ static int docker_validate(const juno_spec *s)
 			return refuse("env", "needs KEY=VALUE without a newline");
 	if (has(s->cwd, "\n") || has(s->hostname, "\n"))
 		return refuse("cwd/hostname", "contains a newline");
-	if (s->root_kind == JUNO_ROOT_IMAGE)
-		return refuse("root = image", "is not loaded into docker; docker load the image and set docker.image = REF");
-	if (s->root_kind == JUNO_ROOT_DIR)
-		return refuse("root = dir", "is ns/qemu-only (set docker.image = REF)");
-	if (s->root_kind == JUNO_ROOT_OVERLAY || s->nlayers)
-		return refuse("root = overlay", "is ns-only (set docker.image = REF)");
+	if ((rc = juno_rules_check(juno_docker_root_rules, juno_docker_nroot_rules, s, refuse, preset_ok)))
+		return rc;
 	if (!s->qemu_opt[QO_DOCKER_IMAGE]) {
 		juno_seterr("docker backend: docker.image = REF is required (an image already in the local daemon; the host root is never shared)");
 		return -EINVAL;
 	}
-	if (s->tty)
-		return refuse("tty", "is not supported yet");
-	if (s->nll && !preset_ok(s, "landlock rules"))
-		return refuse("landlock", "is ns-only");
-	if (s->apparmor && !s->apparmor_opt)
-		return refuse("apparmor", "is ns-only (docker applies its own profile)");
-	if (s->keepcaps)
-		return refuse("keep-cap", "is ns-only (the container drops every capability)");
-	if (s->seccomp == JUNO_SECCOMP_STRICT && !preset_ok(s, "seccomp = strict"))
-		return refuse("seccomp = strict", "is ns-only (docker's default profile applies)");
-	if (s->seccomp == JUNO_SECCOMP_ALLOWLIST || s->seccomp == JUNO_SECCOMP_LEARN || s->seccomp == JUNO_SECCOMP_FILE)
-		return refuse("seccomp = allowlist/learn/file", "is ns-only (docker's default profile applies)");
-	if (s->idmap_full && !preset_ok(s, "idmap = full"))
-		return refuse("idmap = full", "is ns-only");
-	if (s->compat32)
-		return refuse("compat32", "is ns-only");
-	if (s->compat_pids)
-		return refuse("compat-pids", "is ns-only");
-	if (s->nesting)
-		return refuse("nesting", "is ns-only");
-	if (s->nfds)
-		return refuse("pass_fd", "is ns-only (file descriptors cannot reach a container through the CLI)");
-	if (s->delegate || s->deleg_cells || s->deleg_mem || s->deleg_pids || s->deleg_disk)
-		return refuse("delegate", "is ns-only");
-	if (s->parent)
-		return refuse("parent", "is ns-only");
-	if (s->limit_set[JUNO_LIMIT_DISK])
-		return refuse("disk-max", "is ns-only");
-	if (s->init_dump_set && !preset_ok(s, "init-dumpable"))
-		return refuse("init-dumpable", "is ns-only");
-	if (s->mem_fallback)
-		return refuse("mem-fallback", "is ns-only");
-	if (s->run_size)
-		return refuse("run-size", "is ns-only");
-	if (s->nsnap_inc)
-		return refuse("snapshot-include", "is ns-only");
-	if (s->n_deny || s->n_allow)
-		return refuse("egress-deny/egress-allow", "are ns-only (pasta rules)");
-	if (s->nproxy || s->nroutes || s->nrhdr || s->secret_source)
-		return refuse("egress-proxy-allow/egress-route/secret-source", "are ns-only");
-	if (s->net == JUNO_NET_HOST || s->net == JUNO_NET_SHARED)
-		return refuse(s->net == JUNO_NET_HOST ? "net = host" : "net = shared", "is ns-only (use none or nat)");
-	if (s->net == JUNO_NET_NAT && (s->nat_lan || s->nat_host))
-		return refuse("net = nat:lan / nat:host", "is ns-only");
+	if ((rc = juno_rules_check(juno_docker_rules, juno_docker_nrules, s, refuse, preset_ok)))
+		return rc;
 	if (s->npubs && s->net != JUNO_NET_NAT)
 		return refuse("publish", "needs net = nat");
 	for (int i = 0; i < s->npubs; i++)
@@ -131,10 +87,6 @@ static int docker_validate(const juno_spec *s)
 	for (int i = 0; i < s->nmounts; i++) {
 		const struct juno_mount *m = &s->mounts[i];
 
-		if (m->kind == JUNO_MOUNT_MASK)
-			return refuse("mask", "is ns-only");
-		if (m->kind == JUNO_MOUNT_COW)
-			return refuse("bind-cow", "is ns-only");
 		if (m->flags & JUNO_MNT_INTERNAL)
 			return refuse(m->dst, "is an internal mount (broker sockets are ns-only)");
 		if (has(m->src, ",\n") || has(m->dst, ",\n"))

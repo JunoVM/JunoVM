@@ -185,6 +185,11 @@ chk bind-device-node-works "a bind of a device node itself keeps working without
 o=$(J --policy "$T/devn.pol" --bind-ro /dev/zero:/n -- sh -c 'echo ok' 2>&1); case $o in *"policy denied: allow-device"*) r=0;; *) r=1;; esac
 chk device-real-start-denied "a real start binding a device outside allow-device is refused: $o"
 
+mkpol devk 'allow-device = /dev/null'
+allowed devk --device /dev/null -- true; r=$?; chk device-key-allowed "device = PATH passes when allow-device lists it"
+denied allow-device devk --device /dev/zero -- true; r=$?; chk device-key-denied "device = PATH outside allow-device is denied"
+o=$(vout devk --device /dev/zero -- true); case $o in *device*) r=0;; *) r=1;; esac; chk device-key-named "the denial names the device: $o"
+
 # --- writable-root: a symlink raced in after the check -----------------------------------------
 mkdir -p "$WR/race"; rm -rf "$WR/race"; ln -s "$WR/a" "$WR/race"
 ( while :; do ln -sfn "$WR/a" "$WR/race"; ln -sfn "$T/other" "$WR/race"; done ) 2>/dev/null & swp=$!
