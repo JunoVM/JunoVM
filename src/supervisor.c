@@ -288,8 +288,13 @@ static void emit_started(struct supervisor *sup)
 			continue;
 		n = snprintf(line, sizeof line, "juno: device %s granted\n", m->src);
 		log_write(sup, line, n < (int)sizeof line ? n : (int)sizeof line - 1);
-		snprintf(fields, sizeof fields, "\"path\":\"%.40s\"", m->src);
-		emit_event(sup, "device", fields, false);
+		struct jbuf jb = { 0 };
+
+		jb_raw(&jb, "\"path\":");
+		jb_str(&jb, m->src, strlen(m->src));
+		if (!jb.err && jb.p)
+			emit_event(sup, "device", jb.p, false);
+		jb_free(&jb);
 	}
 }
 

@@ -69,6 +69,16 @@ chk events-exited-signal "a SIGKILL shows as status 137 with restart:true"
 kill $SUBPID 2>/dev/null
 "$JUNO" stop rs1 --time 1 >/dev/null 2>&1
 
+# a device grant emits a device event with the full path as valid JSON (re-emitted on restart)
+named dv1 -d --restart always --device /dev/zero -- sleep 120 >/dev/null
+sub dv1 "$T/dv1.ev"
+"$JUNO" kill dv1 KILL
+waitfor 'grep -q "\"event\":\"device\"" "$T/dv1.ev"' 8
+l=$(grep '"event":"device"' "$T/dv1.ev" | head -1)
+p=$(printf '%s' "$l" | python3 -c 'import sys,json; print(json.load(sys.stdin)["path"])' 2>/dev/null)
+[ "$p" = /dev/zero ]; r=$?; chk events-device "device event parses with path /dev/zero: $l"
+"$JUNO" stop dv1 >/dev/null 2>&1
+
 # log events are opt-in
 named lg1 -d --restart always -- sh -c 'sleep 1; echo logline-one; sleep 120' >/dev/null
 sub lg1 "$T/lg1a.ev"; pa=$SUBPID
