@@ -211,6 +211,8 @@ r=$?; chk seccomp-allowlist-enosys "unlisted numbers: '$out', '$out2'"
 out=$(J $H --seccomp allowlist -- /helper raw 321); out2=$(J $H -- /helper raw 321)
 [ "$out" = "raw 321 Function not implemented" ] && [ "$out2" = "$out" ]
 r=$?; chk seccomp-default-is-allowlist "bpf: allowlist '$out', default '$out2'"
+out=$(J $H --seccomp allowlist -- /helper denied)
+[ "$out" = "denied all" ]; r=$?; chk seccomp-allowlist-dangerous "dangerous calls stay denied under the allowlist: $(echo $out)"
 out=$(J $H --seccomp allowlist -- /helper userns)
 [ "$out" = "unshare-user Operation not permitted" ]; r=$?
 chk seccomp-allowlist-userns "denied clone namespace flag as under default: $out"

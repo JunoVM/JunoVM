@@ -483,6 +483,32 @@ int main(int argc, char **argv)
 		errno = 0;
 		return report(what, syscall(nr, 0, 0, 0, 0, 0, 0) < 0 ? -1 : 0);
 	}
+	if (!strcmp(argv[1], "denied")) {
+		static const struct { const char *name; long nr; } list[] = {
+#define D(x) { #x, SYS_##x },
+			D(kexec_load) D(init_module) D(finit_module) D(delete_module) D(bpf)
+			D(perf_event_open) D(userfaultfd) D(keyctl) D(add_key) D(request_key)
+			D(ptrace) D(process_vm_readv) D(process_vm_writev) D(open_by_handle_at)
+			D(name_to_handle_at) D(swapon) D(swapoff) D(reboot) D(settimeofday)
+			D(clock_settime) D(adjtimex) D(acct) D(quotactl) D(iopl) D(ioperm)
+			D(io_uring_setup) D(io_uring_enter) D(io_uring_register) D(pidfd_getfd)
+			D(kcmp) D(syslog) D(vhangup) D(fanotify_init)
+#undef D
+		};
+		int bad = 0;
+
+		for (size_t i = 0; i < sizeof list / sizeof *list; i++) {
+			errno = 0;
+			syscall(list[i].nr, 0, 0, 0, 0, 0, 0);
+			if (errno != EPERM && errno != ENOSYS) {
+				printf("%s %s\n", list[i].name, errno ? strerror(errno) : "ok");
+				bad = 1;
+			}
+		}
+		if (!bad)
+			puts("denied all");
+		return bad;
+	}
 	if (!strcmp(argv[1], "tiocsti"))
 		return report("tiocsti", ioctl(0, TIOCSTI, "x"));
 	if (!strcmp(argv[1], "keyctl"))
