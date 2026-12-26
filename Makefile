@@ -120,11 +120,14 @@ test-docker: all
 	@bash tests/docker_dryrun.sh
 	@JUNO_DOCKER=1 bash tests/docker_backend.sh
 
+# real boots: the running host kernel unless JUNO_QEMU_KERNEL names another
+test-qemu: export JUNO_QEMU_KERNEL ?= $(wildcard /boot/vmlinuz-$(shell uname -r))
 test-qemu: all
 	@bash tests/qemu_dryrun.sh
 	@bash tests/qemu_boot.sh
 	@bash tests/qemu_hostcell.sh
 	@bash tests/qemu_image.sh
+	@bash tests/qemu_exec.sh
 
 # src/win/ stubs: syntax-checked only, with MinGW headers when a cross compiler
 # exists, else with src/win/win_shim.h; nothing is linked or run on Linux
