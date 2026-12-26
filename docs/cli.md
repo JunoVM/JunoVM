@@ -9,7 +9,7 @@
 | `juno probe` | Print what the host supports (userns, overlay, Landlock ABI, seccomp, cgroup v2 delegation, pasta, subuid range). |
 | `juno probe [--backend qemu\|docker]` | Report the backend's caveats. `juno run --backend qemu --dry-run [--quiet]` prints the boot command lines; `juno run --backend docker --docker.image REF --dry-run` prints the `docker run` line (backends.md). |
 | `juno run [options] -- cmd [args]` | Start a cell and wait for it. With `--name` it is supervised and can be managed; with `-d` it detaches. |
-| `juno sh [--hide PATH] [--ro PATH] [--rw PATH] [--cow PATH] [--cow-keep DIR] [--allow ...] [--login] [--clean-env] [run options] [-- cmd [args]]` | A contained subshell on the host's own tree: your home and paths, your uid, `net none`, juno's default seccomp, no new privileges, Landlock, no capabilities. The session sockets are closed and their paths are hidden. Because it is a spec (`root = host-ro`, preset `host-shell` plus sugar), it can later run on another backend. |
+| `juno sh [--hide PATH] [--ro PATH] [--rw PATH] [--cow PATH] [--cow-keep DIR] [--allow ...] [--login] [--clean-env] [-c CMD] [run options] [-- cmd [args]]` | A contained subshell on the host's own tree: your home and paths, your uid, `net none`, juno's default seccomp, no new privileges, Landlock, no capabilities. The session sockets are closed and their paths are hidden. Because it is a spec (`root = host-ro`, preset `host-shell` plus sugar), it can later run on another backend. |
 | `juno tmux [juno sh options] [--one-cell] [-- tmux args]` | tmux on its own socket `-L juno`, never the user's default server: `default-command` is the quoted `juno sh` line rebuilt from the options (absolute path of the running juno), so every pane, split and new window starts in that sandbox. No tmux args means `new-session`. See below. |
 | `juno ps` | List named cells: name, state, pid, uptime in seconds, restarts. Stale entries are removed. |
 | `juno status NAME` | Print the supervisor's status (`state`, `pid`, `supervisor`, `started`, `restarts`, `exit`); for a finished cell the last exit. |
@@ -120,6 +120,7 @@ sugar below, so the printed spec can be carried to another backend later.
 ```
 $ juno sh                     # an interactive $SHELL -i
 $ juno sh --login             # $SHELL -l -i
+$ juno sh -c 'make test'      # $SHELL -c CMD, non-interactive
 $ juno sh -- make release     # a command with the caller's exit code
 $ juno sh --cow ~             # writes land in a throwaway layer, reviewed on exit
 $ juno sh --net none -- ...   # the other run options work as usual

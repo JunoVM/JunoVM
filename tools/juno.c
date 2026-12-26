@@ -1048,6 +1048,7 @@ struct sh_opts {
 	int nallow;
 	int login;			/* run $SHELL -l -i */
 	int clean_env;			/* minimal environment */
+	const char *cmd;		/* -c CMD: run $SHELL -c CMD */
 	int dry_run;			/* print the spec instead of running it */
 	int nesting;			/* the run option was given: no uid switch */
 	int chroot;			/* a real rootfs (root = dir:DIR): cwd /, no host binds */
@@ -1629,7 +1630,7 @@ static int sh_build_spec(juno_spec *spec, struct sh_opts *o, const char *home, c
 static int sh_usage(void)
 {
 	fputs("usage: juno sh [--hide PATH] [--ro PATH] [--rw PATH] [--cow PATH[:UPPER]] [--cow-keep DIR]\n"
-	      "              [--allow ssh-agent|dbus|display] [--login] [--clean-env]\n"
+	      "              [--allow ssh-agent|dbus|display] [--login] [--clean-env] [-c CMD]\n"
 	      "              [run options] [-- cmd [args...]]\n"
 	      "       juno sh --chroot DIR [--as-root] [--overlay] [--compat] [-- cmd [args...]]\n"
 	      "run options: --net none|host|nat --seccomp off --tmpfs DST --spec FILE --preset P ... (--help: juno run)\n",
@@ -1660,6 +1661,12 @@ static int cmd_sh(int argc, char **argv)
 		}
 		if (!strcmp(a, "--clean-env")) {
 			opts.clean_env = 1;
+			continue;
+		}
+		if (!strcmp(a, "-c")) {
+			if (end + 1 >= argc || !strcmp(argv[end + 1], "--"))
+				return sh_usage();
+			opts.cmd = argv[++end];
 			continue;
 		}
 		if (!strcmp(a, "--as-root") || !strcmp(a, "--overlay") || !strcmp(a, "--compat")) {
@@ -1835,6 +1842,12 @@ allowed:
 
 	if (command_index + 1 < argc) {
 		rc = juno_spec_set_argv(spec, argv + command_index + 1);
+		if (rc)
+			return fail("argv", rc);
+	} else if (opts.cmd) {
+		char *shell_argv[4] = { shell, "-c", (char *)opts.cmd, NULL };
+
+		rc = juno_spec_set_argv(spec, shell_argv);
 		if (rc)
 			return fail("argv", rc);
 	} else if (opts.chroot) {

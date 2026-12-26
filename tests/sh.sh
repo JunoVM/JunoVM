@@ -70,6 +70,18 @@ set -- $o
 chk uid-home "the cell uid is the caller's, \$HOME points at the bound home, files made there are ours: $(echo $o | tr '\n' ' ')"
 o=$(SH -- sh -c 'echo $JUNO_SH:$JUNO_SH_CELL' | cr); case $o in 1:*) r=0;; *) r=1;; esac
 chk juno-env "JUNO_SH=1 and the cell name are set: $o"
+o=$(SH -c 'echo $JUNO_SH:$JUNO_SH_CELL' | cr); case $o in 1:?*) r=0;; *) r=1;; esac
+chk dash-c "-c CMD runs \$SHELL -c and JUNO_SH_CELL is set: $o"
+SH -c 'exit 5'; rc=$?; [ $rc -eq 5 ]; r=$?
+chk dash-c-exit "-c passes the exit status: rc=$rc"
+o=$(MYVAR=kept SH -c 'echo $MYVAR' | cr); [ "$o" = kept ]; r=$?
+chk env-custom-kept "a custom variable is inherited by default: $o"
+o=$(MYVAR=kept SH --clean-env -c 'echo [$MYVAR]' | cr); [ "$o" = "[]" ]; r=$?
+chk env-custom-clean "--clean-env drops it: $o"
+o=$(SSH_AUTH_SOCK=/tmp/x SH -c 'echo [$SSH_AUTH_SOCK]' | cr); [ "$o" = "[]" ]; r=$?
+chk ssh-sock-dropped "SSH_AUTH_SOCK is not passed: $o"
+o=$(SH --ro "$H/proj" -c 'touch $HOME/proj/zz 2>&1; echo rc=$?' | cr); case $o in *rc=0) r=1;; *) r=0;; esac
+chk dash-c-ro "--ro path is not writable under -c: $o"
 o=$(cd "$H/proj" && SH -- sh -c pwd | cr); [ "$o" = "$H/proj" ]; r=$?
 chk cwd-kept "a cwd under the home is kept: $o"
 o=$(SH -- bash -ic 'echo $SHRC' 2>/dev/null | cr); [ "$o" = loaded ]; r=$?
