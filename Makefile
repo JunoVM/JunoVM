@@ -102,7 +102,7 @@ test: all
 	export JUNO_TEST_TMP=$$(mktemp -d /tmp/juno-make.XXXXXX); rc=0; \
 	bash tests/run.sh || rc=1; bash tests/shconf.sh || rc=1; ./build/json_fuzz || rc=1; ./build/api_test || rc=1; bash tests/cgroup.sh || rc=1; \
 	bash tests/trial_agent.sh || rc=1; bash tests/trial_mail.sh || rc=1; bash tests/install_test.sh || rc=1; \
-	bash tests/adversarial.sh || rc=1; bash tests/events.sh || rc=1; bash tests/policy.sh || rc=1; bash tests/mask.sh || rc=1; bash tests/secrets.sh || rc=1; bash tests/route_keepalive.sh || rc=1; bash tests/snapshot.sh || rc=1; bash tests/image_root.sh || rc=1; bash tests/cow.sh || rc=1; bash tests/sh.sh || rc=1; bash tests/chroot_opts.sh || rc=1; bash tests/delegate.sh || rc=1; bash tests/disk.sh || rc=1; bash tests/qemu_dryrun.sh || rc=1; bash tests/docker_dryrun.sh || rc=1; bash tests/docker_backend.sh || rc=1; bash tests/qemu_boot.sh || rc=1; bash tests/qemu_hostcell.sh || rc=1; bash tests/qemu_exec.sh || rc=1; bash tests/qemu_image.sh || rc=1; bash tests/qinit_test.sh || rc=1; bash tests/backends.sh || rc=1; bash tests/apparmor.sh || rc=1; bash tests/fuzz_protocol.sh || rc=1; bash tests/imgtar.sh || rc=1; bash tests/image_store.sh || rc=1; $(MAKE) -s test-go || rc=1; \
+	bash tests/adversarial.sh || rc=1; bash tests/events.sh || rc=1; bash tests/policy.sh || rc=1; bash tests/mask.sh || rc=1; bash tests/secrets.sh || rc=1; bash tests/route_keepalive.sh || rc=1; bash tests/snapshot.sh || rc=1; bash tests/image_root.sh || rc=1; bash tests/cow.sh || rc=1; bash tests/sh.sh || rc=1; bash tests/chroot_opts.sh || rc=1; bash tests/delegate.sh || rc=1; bash tests/disk.sh || rc=1; bash tests/qemu_dryrun.sh || rc=1; bash tests/docker_dryrun.sh || rc=1; bash tests/docker_backend.sh || rc=1; bash tests/qemu_boot.sh || rc=1; bash tests/qemu_hostcell.sh || rc=1; bash tests/qemu_exec.sh || rc=1; bash tests/qemu_image.sh || rc=1; bash tests/qinit_test.sh || rc=1; bash tests/backends.sh || rc=1; bash tests/apparmor.sh || rc=1; bash tests/fuzz_protocol.sh || rc=1; bash tests/fuzz_files.sh || rc=1; bash tests/imgtar.sh || rc=1; bash tests/image_store.sh || rc=1; $(MAKE) -s test-go || rc=1; \
 	$(MAKE) -s check-tmp || rc=1; exit $$rc
 
 # Go client tests (stdlib only); JUNO_BIN picks the juno binary under test. SKIP without a go toolchain.
@@ -228,6 +228,7 @@ test-asan: build/juno-init build-asan/juno build-asan/api_test build-asan/json_f
 	JUNO=$(CURDIR)/build-asan/juno bash tests/qemu_dryrun.sh || rc=1; \
 	JUNO=$(CURDIR)/build-asan/juno bash tests/apparmor.sh || rc=1; \
 	JUNO=$(CURDIR)/build-asan/juno bash tests/fuzz_protocol.sh || rc=1; \
+	JUNO=$(CURDIR)/build-asan/juno bash tests/fuzz_files.sh || rc=1; \
 	$(MAKE) -s test-go JUNO_BIN=$(CURDIR)/build-asan/juno || rc=1; \
 	$(MAKE) -s check-tmp || rc=1; \
 	if ls build-asan/report.* >/dev/null 2>&1; then echo "FAIL sanitizer-reports - $$(ls build-asan/report.* | wc -l) report files in build-asan/ (first: $$(head -3 $$(ls build-asan/report.* | head -1) | tr '\n' ' '))"; rc=1; \
