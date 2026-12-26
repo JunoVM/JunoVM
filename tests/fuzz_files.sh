@@ -4,7 +4,7 @@
 # Spec-file and policy-file parsers under hostile and random input: a clean error or success, never a signal or a hang.
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 SEED=${JUNO_FUZZ_SEED:-20261226}
-RANDOM_FILES=${JUNO_FUZZ_FILES:-300}
+RANDOM_FILES=${JUNO_FUZZ_FILES:-$([ -n "$JUNO_FUZZ_FULL" ] && echo 300 || echo 100)}
 
 if ! command -v python3 >/dev/null; then
 	skp all "python3 is needed to generate the inputs"
