@@ -196,8 +196,8 @@ build-asan/%.o: %.c src/internal.h src/json.h src/ns/ns.h include/juno.h
 build-asan/libjuno.a: $(AOBJS)
 	ar rcs $@ $^
 
-build-asan/juno: tools/juno.c build-asan/libjuno.a
-	$(CC) $(CFLAGS) $(ASAN) $< build-asan/libjuno.a $(LDFLAGS) -o $@
+build-asan/juno: tools/juno.c tests/asan_defaults.c build-asan/libjuno.a
+	$(CC) $(CFLAGS) $(ASAN) $< tests/asan_defaults.c build-asan/libjuno.a $(LDFLAGS) -o $@
 
 build-asan/json_fuzz: tests/json_fuzz.c src/json.c src/json.h
 	@mkdir -p build-asan
