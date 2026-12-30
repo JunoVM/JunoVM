@@ -69,7 +69,8 @@ static bool short_ok(const char *n)
 /* realpath; a missing last component is kept below its resolved directory */
 static char *resolve(const char *path)
 {
-	char buf[PATH_MAX], *slash, *dir, *out;
+	char buf[PATH_MAX], *dir, *out;
+	const char *slash;
 
 	if (realpath(path, buf))
 		return strdup(buf);

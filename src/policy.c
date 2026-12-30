@@ -598,7 +598,8 @@ static int deny(char *key, size_t klen, const char *k, const char *fmt, ...)
 /* realpath, but the last component may be missing (an overlay upper not created yet) */
 static char *resolve(const char *path)
 {
-	char buf[PATH_MAX], *res = realpath(path, buf), *slash, *dir, *out;
+	char buf[PATH_MAX], *res = realpath(path, buf), *dir, *out;
+	const char *slash;
 
 	if (res)
 		return strdup(buf);
